@@ -1812,6 +1812,26 @@ export const useQuestsStore = defineStore('quests', () => {
     }
   }
 
+  function pauseQueueForUpdate() {
+    queueStartRevision++
+    cancelQueueAdvance()
+    cancelKeepAlive()
+    isQueueRunning.value = false
+    preparingQueuedQuestId.value = null
+  }
+
+  function acknowledgeUpdateCleanup() {
+    activeQuestId.value = null
+    activeQuestType.value = null
+    activeQuestProgress.value = 0
+    activeQuestTargetDuration.value = 0
+    localProgress.value = 0
+    activeGameExe.value = null
+    stopProgressSimulation()
+    stopPolling()
+    cleanupListeners()
+  }
+
   function resetForLogout() {
     notificationGeneration++
     notifications.reset()
@@ -2020,6 +2040,8 @@ export const useQuestsStore = defineStore('quests', () => {
     detectableGames,
     getDetectableGames,
     resetForLogout,
+    pauseQueueForUpdate,
+    acknowledgeUpdateCleanup,
     initCdpMode,
     // Platform capabilities + Linux soft-error recovery
     platformCapabilities,

@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_update;
 mod cdp_client;
 mod cdp_game_spoof;
 mod cdp_quest;
@@ -834,7 +835,7 @@ async fn start_video_quest(
             let _ = app_handle.emit("quest-error", format!("Video quest failed: {:#}", e));
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, None);
 
     Ok(())
 }
@@ -880,7 +881,7 @@ async fn start_stream_quest(
             let _ = app_handle.emit("quest-error", format!("Stream quest failed: {:#}", e));
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, None);
 
     Ok(())
 }
@@ -929,7 +930,7 @@ async fn start_game_heartbeat_quest(
             );
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, None);
 
     Ok(())
 }
@@ -1061,7 +1062,13 @@ async fn start_play_activity_quest(
             );
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(
+        &state,
+        quest_id_for_state,
+        cancel_tx,
+        join,
+        (transport == PlayActivityTransport::Cdp).then_some(cdp_port),
+    );
 
     Ok(())
 }
@@ -1170,7 +1177,7 @@ async fn start_cdp_quest(
             );
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, Some(cdp_port));
 
     Ok(())
 }
@@ -1187,10 +1194,12 @@ fn store_running_quest(
     quest_id: String,
     cancel_flag: tokio::sync::mpsc::Sender<()>,
     join: tokio::task::JoinHandle<()>,
+    cdp_port: Option<u16>,
 ) {
     *state.quest_state.lock().unwrap() = Some(QuestState {
         quest_id,
         cancel_flag,
+        cdp_port,
         join: Some(join),
     });
 }
@@ -1208,6 +1217,38 @@ async fn stop_quest_internal(state: &State<'_, AppState>) {
         }
         println!("Quest stopped");
     }
+}
+
+// Keep the join handle in AppState until this task has actually stopped. A
+// timed-out update can be retried without forgetting the original task.
+async fn stop_quest_for_update(state: &State<'_, AppState>) -> Result<(), String> {
+    let mut quest = state.quest_state.lock().unwrap().take();
+    if let Some(running) = quest.as_mut() {
+        let _ = running.cancel_flag.try_send(());
+        if let Some(join) = running.join.as_mut() {
+            match tokio::time::timeout(QUEST_STOP_WAIT, join).await {
+                Ok(result) => {
+                    running.join = None;
+                    if let Err(error) = result {
+                        *state.quest_state.lock().unwrap() = quest;
+                        return Err(format!("Quest task: {error}"));
+                    }
+                }
+                Err(_) => {
+                    *state.quest_state.lock().unwrap() = quest;
+                    return Err("Quest did not stop before the update deadline".into());
+                }
+            }
+        }
+    }
+    if let Some(port) = quest.as_ref().and_then(|quest| quest.cdp_port) {
+        *state.quest_state.lock().unwrap() = quest;
+        cdp_quest::verify_quest_cleanup_before_update(port)
+            .await
+            .map_err(|error| format!("Quest cleanup: {error}"))?;
+        *state.quest_state.lock().unwrap() = None;
+    }
+    Ok(())
 }
 
 async fn await_quest_task(join: tokio::task::JoinHandle<()>) {
@@ -1573,12 +1614,19 @@ async fn stop_all_game_simulations(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let _gate = state.activity_gate.lock().await;
+    stop_all_game_simulations_locked(&state, &app).await
+}
+
+async fn stop_all_game_simulations_locked(
+    state: &State<'_, AppState>,
+    app: &tauri::AppHandle,
+) -> Result<(), String> {
     let idle_error = state
         .game_idle
-        .stop(std::sync::Arc::clone(&state.simulation_history), &app)
+        .stop(std::sync::Arc::clone(&state.simulation_history), app)
         .await
         .err();
-    let active_work_error = stop_active_work_internal(&state).await.err();
+    let active_work_error = stop_active_work_internal(state).await.err();
 
     let process_error = match tauri::async_runtime::spawn_blocking(|| {
         let mut first_error = None;
@@ -1598,7 +1646,7 @@ async fn stop_all_game_simulations(
     let rpc_error = clear_discord_rpc().await.err();
     let history_error = state
         .simulation_history
-        .finish_active(Some(&app))
+        .finish_active(Some(app))
         .await
         .err();
 
@@ -2044,6 +2092,10 @@ mod explorer_directory_tests {
 
 /// Initialize the platform runtime identity before creating any window.
 pub fn initialize_runtime_identity_and_run() {
+    #[cfg(windows)]
+    if app_update::windows::startup() {
+        return;
+    }
     configure_linux_webkit_runtime();
 
     runtime_identity::initialize();
@@ -2207,6 +2259,8 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(app_update::Updates::default())
         .manage(AppState {
             client: Mutex::new(None),
             authentication_generation: AuthenticationGeneration::default(),
@@ -2282,6 +2336,9 @@ pub fn run() {
             network::test_network_connection,
             network::fetch_global_quest_dataset,
             network::fetch_github_releases,
+            app_update::check_app_update,
+            app_update::download_app_update,
+            app_update::install_app_update,
             notifications::get_notification_settings,
             notifications::save_notification_events,
             notifications::set_notification_channel_enabled,
@@ -3254,7 +3311,14 @@ fn find_bundled_cdp_launcher(app_handle: &tauri::AppHandle) -> Result<std::path:
     );
 
     #[cfg(target_os = "windows")]
-    add_windows_cdp_launcher_install_dirs(&mut candidate_dirs);
+    {
+        if let Some(directory) =
+            app_update::windows::original_exe().and_then(std::path::Path::parent)
+        {
+            candidate_dirs.insert(0, directory.to_owned());
+        }
+        add_windows_cdp_launcher_install_dirs(&mut candidate_dirs);
+    }
 
     if let Some(candidate) = find_cdp_launcher_in_dirs(&names, &candidate_dirs) {
         return Ok(candidate);

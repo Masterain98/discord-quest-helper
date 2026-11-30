@@ -1885,6 +1885,10 @@ pub(crate) async fn cdp_cleanup_after_stop(port: u16, context: &str, cancelled: 
     }
 }
 
+pub(crate) async fn verify_quest_cleanup_before_update(port: u16) -> Result<()> {
+    cdp_cleanup_with_attempts(port, CDP_CLEANUP_CANCEL_ATTEMPTS).await
+}
+
 /// Cleanup spoofed stores via CDP and verify every Discord page target is clean.
 async fn cdp_cleanup_with_attempts(port: u16, max_attempts: u32) -> Result<()> {
     use crate::logger::{log, LogCategory, LogLevel};

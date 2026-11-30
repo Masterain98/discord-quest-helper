@@ -7,7 +7,6 @@ import Settings from './views/Settings.vue'
 import Debug from './views/Debug.vue'
 import DiscordConsole from './views/DiscordConsole.vue'
 import TitleBar from './components/TitleBar.vue'
-import { Button } from '@/components/ui/button'
 import { useAuthStore } from '@/stores/auth'
 import { useQuestsStore } from '@/stores/quests'
 import { useGlobalQuestsStore } from '@/stores/globalQuests'
@@ -19,9 +18,10 @@ import { checkCdpStatus } from '@/api/tauri'
 import { createDiscordConsoleLifecycle } from '@/composables/discordConsoleLifecycle'
 import { consoleFallbackTab, consoleTabEnabled } from '@/utils/discordConsole'
 import { useI18n } from 'vue-i18n'
-import { ArrowUpCircle, ExternalLink, Languages, LogIn, Moon, PanelLeftClose, PanelLeftOpen, Sun, X, Check } from 'lucide-vue-next'
+import { Languages, LoaderCircle, LogIn, Moon, PanelLeftClose, PanelLeftOpen, Sun, X, Check } from 'lucide-vue-next'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, TooltipProvider, DropdownMenuRadioGroup, DropdownMenuRadioItem } from 'radix-vue'
-import { open } from '@tauri-apps/plugin-shell'
+import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription } from '@/components/ui/alert-dialog'
+import AppUpdate from './components/AppUpdate.vue'
 import AccountMenu from './components/AccountMenu.vue'
 import AppNavigation, { type AppTab } from './components/AppNavigation.vue'
 import AppRailSequence from './components/AppRailSequence.vue'
@@ -225,6 +225,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  versionStore.dispose()
   if (consoleMonitor) clearInterval(consoleMonitor)
   window.removeEventListener('beforeunload', closeConsoleOnUnload)
   void consoleLifecycle.stop()
@@ -249,12 +250,6 @@ function handleDebugDisabled() {
   debugModeEnabled.value = false
   if (currentTab.value === 'debug') {
     currentTab.value = 'settings'
-  }
-}
-
-async function openUpdatePage() {
-  if (versionStore.latestRelease?.html_url) {
-    await open(versionStore.latestRelease.html_url)
   }
 }
 
@@ -364,16 +359,15 @@ watch(
 
             <main class="app-workspace-scroll" tabindex="-1">
               <div class="app-content" :class="{ 'app-content-immersive': immersiveGameIdle, 'app-content-login': currentTab === 'home' && !authStore.user, 'app-content-game': currentTab === 'game', 'app-content-console': currentTab === 'console' }">
-                <div v-if="!immersiveGameIdle && versionStore.hasUpdate && versionStore.latestRelease" role="status" class="mb-6 flex shrink-0 flex-col items-start justify-between gap-3 rounded-xl border border-primary/30 bg-primary/10 p-4 sm:flex-row sm:items-center">
-                  <div class="flex items-center gap-3">
-                    <ArrowUpCircle class="h-5 w-5 shrink-0 text-primary" />
-                    <div>
-                      <p class="font-semibold text-primary">{{ t('version.update_available') }}</p>
-                      <p class="text-sm text-muted-foreground">{{ t('version.update_desc', { version: versionStore.latestRelease.tag_name, current: versionStore.currentVersion }) }}</p>
-                    </div>
-                  </div>
-                  <Button as="a" :href="versionStore.latestRelease.html_url" @click.prevent="openUpdatePage" class="shrink-0 gap-2"><ExternalLink class="h-4 w-4" />{{ t('version.download') }}</Button>
-                </div>
+                <AppUpdate v-if="!immersiveGameIdle && versionStore.hasUpdate && !(currentTab === 'settings' && selectedSection === 'about')" banner />
+                <AlertDialog :open="versionStore.isInstalling">
+                  <AlertDialogContent>
+                    <AlertDialogTitle class="flex items-center gap-2">
+                      <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />{{ t('version.installing') }}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>{{ t('version.installing_desc') }}</AlertDialogDescription>
+                  </AlertDialogContent>
+                </AlertDialog>
                 <template v-if="currentTab === 'home'">
                   <Home v-if="authStore.user" :debug-mode-enabled="debugModeEnabled" />
                   <LoginPanel v-else />
