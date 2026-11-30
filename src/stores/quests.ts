@@ -54,6 +54,7 @@ import {
   connectToDiscordRpc,
   acceptQuest,
   startGameHeartbeatQuest,
+  isBackgroundQuestRunning,
   startPlayActivityQuest,
   forceVideoProgress,
   startCdpQuest,
@@ -894,7 +895,7 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startVideo(questId: string, secondsNeeded: number, initialProgress: number) {
-    if (updateInProgress) return
+    if (updateFinished) return
     const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = questId
@@ -909,7 +910,10 @@ export const useQuestsStore = defineStore('quests', () => {
         await startVideoQuest(questId, secondsNeeded, progressPct, speedMultiplier.value, heartbeatInterval.value)
       }
 
-      if (!canContinueStart(startEpoch)) return
+      if (!canContinueStart(startEpoch)) {
+        await restoreInterruptedQuest(questId, 'video', progressPct, secondsNeeded, notificationEpoch)
+        return
+      }
       activeQuestId.value = questId
       activeQuestType.value = 'video'
       activeQuestProgress.value = progressPct
@@ -928,14 +932,17 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startStream(questId: string, streamKey: string, secondsNeeded: number, initialProgress: number) {
-    if (updateInProgress) return
+    if (updateFinished) return
     const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = questId
     try {
       const progressPct = (secondsNeeded > 0) ? (initialProgress / secondsNeeded) * 100 : 0
       await startStreamQuest(questId, streamKey, secondsNeeded, progressPct)
-      if (!canContinueStart(startEpoch)) return
+      if (!canContinueStart(startEpoch)) {
+        await restoreInterruptedQuest(questId, 'stream', progressPct, secondsNeeded, notificationEpoch)
+        return
+      }
       activeQuestId.value = questId
       activeQuestType.value = 'stream'
       activeQuestProgress.value = progressPct
@@ -953,7 +960,7 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startPlay(quest: Quest, secondsNeeded: number, initialProgress: number, selectedExeName?: string) {
-    if (updateInProgress) return
+    if (updateFinished) return
     const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = quest.id
@@ -980,7 +987,10 @@ export const useQuestsStore = defineStore('quests', () => {
           initialProgress,
           cdpPort.value
         )
-          if (!canContinueStart(startEpoch)) return
+        if (!canContinueStart(startEpoch)) {
+          await restoreInterruptedQuest(quest.id, 'game', progressPct, secondsNeeded, notificationEpoch)
+          return
+        }
 
         activeQuestId.value = quest.id
         activeQuestType.value = 'game'
@@ -1001,7 +1011,10 @@ export const useQuestsStore = defineStore('quests', () => {
           secondsNeeded,
           progressPct
         )
-          if (!canContinueStart(startEpoch)) return
+        if (!canContinueStart(startEpoch)) {
+          await restoreInterruptedQuest(quest.id, 'game', progressPct, secondsNeeded, notificationEpoch)
+          return
+        }
 
         activeQuestId.value = quest.id
         activeQuestType.value = 'game'
@@ -1139,7 +1152,7 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startActivity(quest: Quest) {
-    if (updateInProgress) return
+    if (updateFinished) return
     const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = quest.id
@@ -1202,7 +1215,10 @@ export const useQuestsStore = defineStore('quests', () => {
         cdpPort.value,
         checkpointTimes
       )
-        if (!canContinueStart(startEpoch)) return
+      if (!canContinueStart(startEpoch)) {
+        await restoreInterruptedQuest(quest.id, 'activity', progressPct, totalSeconds, notificationEpoch)
+        return
+      }
 
       activeQuestId.value = quest.id
       activeQuestType.value = 'activity'
@@ -1222,7 +1238,7 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startPlayActivity(quest: Quest, secondsNeeded: number, initialProgress: number) {
-    if (updateInProgress) return
+    if (updateFinished) return
     const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = quest.id
@@ -1260,7 +1276,10 @@ export const useQuestsStore = defineStore('quests', () => {
         heartbeatInterval.value,
         gamePollingInterval.value
       )
-      if (!canContinueStart(startEpoch)) return
+      if (!canContinueStart(startEpoch)) {
+        await restoreInterruptedQuest(quest.id, 'activity', progressPct, secondsNeeded, notificationEpoch)
+        return
+      }
       const appName = quest.config.application?.name || quest.config.messages.game_title || 'Activity'
       try {
         await startGameSimulationUsage(appId, appName)
@@ -1281,7 +1300,10 @@ export const useQuestsStore = defineStore('quests', () => {
       }
       notifyStarted(quest.id, notificationEpoch, secondsNeeded - initialProgress, 1, quest)
     } catch (e) {
-      if (!canContinueStart(startEpoch)) return
+      if (!canContinueStart(startEpoch)) {
+        acknowledgeStoppedQuest(quest.id)
+        return
+      }
       if (!preserveActiveState && activeQuestId.value === quest.id) {
         activeQuestId.value = null
         activeQuestType.value = null
@@ -1535,6 +1557,8 @@ export const useQuestsStore = defineStore('quests', () => {
 
   function cleanupListeners() {
     stopPolling()
+    clearTimeout(interruptedQuestCheck)
+    interruptedQuestCheck = undefined
     if (progressUnlisten) {
       progressUnlisten()
       progressUnlisten = null
@@ -1841,14 +1865,17 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   let updateStartEpoch = 0
-  let updateInProgress = false
+  let updateFinished: Promise<void> | undefined
+  let finishUpdate: (() => void) | undefined
+  let interruptedQuestCheck: ReturnType<typeof setTimeout> | undefined
 
   function canContinueStart(epoch: number) {
-    return !updateInProgress && updateStartEpoch === epoch
+    return !updateFinished && updateStartEpoch === epoch
   }
 
   function pauseQueueForUpdate() {
-    updateInProgress = true
+    if (updateFinished) return
+    updateFinished = new Promise(resolve => { finishUpdate = resolve })
     updateStartEpoch++
     queueStartRevision++
     cancelQueueAdvance()
@@ -1857,7 +1884,62 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   function resumeActivityStartsAfterUpdate() {
-    updateInProgress = false
+    finishUpdate?.()
+    finishUpdate = undefined
+    updateFinished = undefined
+  }
+
+  // A native start can succeed while the installer is waiting for its stop.
+  // Restore its controls only when installation returns and Rust still owns it.
+  async function restoreInterruptedQuest(
+    questId: string,
+    type: NonNullable<typeof activeQuestType.value>,
+    progress: number,
+    duration: number,
+    notificationEpoch: number,
+  ) {
+    let running: boolean
+    for (;;) {
+      if (updateFinished) await updateFinished
+      if (notificationGeneration !== notificationEpoch) return
+      const epoch = updateStartEpoch
+      try {
+        running = await isBackgroundQuestRunning(questId)
+      } catch (cause) {
+        console.error('Could not check the interrupted quest:', cause)
+        return
+      }
+      if (canContinueStart(epoch)) break
+    }
+    if (notificationGeneration !== notificationEpoch
+      || (activeQuestId.value && activeQuestId.value !== questId)) return
+    if (!running) {
+      acknowledgeStoppedQuest(questId)
+      return
+    }
+    const wasVisible = activeQuestId.value === questId
+    activeQuestId.value = questId
+    activeQuestType.value = type
+    activeQuestProgress.value = progress
+    activeQuestTargetDuration.value = duration
+    if (!wasVisible) setupListeners()
+
+    const monitor = () => {
+      const check = setTimeout(async () => {
+        if (updateFinished) {
+          monitor()
+          return
+        }
+        // A cancellation can finish quietly after the installer times out.
+        const running = await isBackgroundQuestRunning(questId).catch(() => null)
+        if (interruptedQuestCheck !== check) return
+        if (running === false) acknowledgeStoppedQuest(questId)
+        else monitor()
+      }, 1_000)
+      interruptedQuestCheck = check
+    }
+    clearTimeout(interruptedQuestCheck)
+    monitor()
   }
 
   function acknowledgeStoppedQuest(questId: string) {

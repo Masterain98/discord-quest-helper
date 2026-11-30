@@ -277,9 +277,9 @@ mod app_exit_cleanup_state_tests {
 
 #[cfg(test)]
 mod quest_stop_wait_tests {
-    use super::await_quest_task;
+    use super::{await_quest_task, cancel_and_join_quest, QuestState};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     #[tokio::test]
@@ -293,6 +293,33 @@ mod quest_stop_wait_tests {
 
         await_quest_task(join).await;
         assert!(cleaned.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timed_out_quest_remains_available_for_a_stop_retry() {
+        let (cancel, mut cancellation) = tokio::sync::mpsc::channel(1);
+        let (finish, finished) = tokio::sync::oneshot::channel();
+        let join = tokio::spawn(async move {
+            cancellation.recv().await.unwrap();
+            finished.await.unwrap();
+        });
+        let slot = Mutex::new(Some(QuestState {
+            quest_id: "quest".into(),
+            cancel_flag: cancel,
+            cdp_cleanup: None,
+            join: Some(join),
+        }));
+
+        assert!(cancel_and_join_quest(&slot).await.is_err());
+        {
+            let state = slot.lock().unwrap();
+            let quest = state.as_ref().unwrap();
+            assert_eq!(quest.quest_id, "quest");
+            assert!(!quest.join.as_ref().unwrap().is_finished());
+        }
+        finish.send(()).unwrap();
+        assert!(cancel_and_join_quest(&slot).await.unwrap().is_some());
+        assert!(slot.lock().unwrap().is_none());
     }
 }
 
@@ -1209,7 +1236,23 @@ async fn start_cdp_quest(
 #[tauri::command]
 async fn stop_quest(state: State<'_, AppState>) -> Result<(), String> {
     let _gate = state.activity_gate.lock().await;
-    stop_active_work_internal(&state).await
+    cancel_and_join_quest(&state.quest_state).await?;
+    stop_manual_cdp_game_simulation_internal(&state).await
+}
+
+#[tauri::command]
+async fn is_background_quest_running(
+    quest_id: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let _gate = state.activity_gate.lock().await;
+    let quest = state
+        .quest_state
+        .lock()
+        .map_err(|_| "Quest state is unavailable")?;
+    Ok(quest.as_ref().is_some_and(|quest| {
+        quest.quest_id == quest_id && quest.join.as_ref().is_some_and(|join| !join.is_finished())
+    }))
 }
 
 fn store_running_quest(
@@ -1242,13 +1285,11 @@ async fn stop_quest_internal(state: &State<'_, AppState>) {
     }
 }
 
-// Keep the join handle in AppState until this task has actually stopped. A
-// timed-out update can be retried without forgetting the original task.
-async fn stop_quest_for_update(
-    state: &State<'_, AppState>,
-    app: &tauri::AppHandle,
-) -> Result<(), String> {
-    let mut quest = state.quest_state.lock().unwrap().take();
+// Keep the join handle when cancellation times out so a later stop can retry.
+async fn cancel_and_join_quest(
+    slot: &Mutex<Option<QuestState>>,
+) -> Result<Option<QuestState>, String> {
+    let mut quest = slot.lock().unwrap().take();
     if let Some(running) = quest.as_mut() {
         let _ = running.cancel_flag.try_send(());
         if let Some(join) = running.join.as_mut() {
@@ -1256,17 +1297,25 @@ async fn stop_quest_for_update(
                 Ok(result) => {
                     running.join = None;
                     if let Err(error) = result {
-                        *state.quest_state.lock().unwrap() = quest;
+                        *slot.lock().unwrap() = quest;
                         return Err(format!("Quest task: {error}"));
                     }
                 }
                 Err(_) => {
-                    *state.quest_state.lock().unwrap() = quest;
-                    return Err("Quest did not stop before the update deadline".into());
+                    *slot.lock().unwrap() = quest;
+                    return Err("Quest did not stop before the cleanup deadline".into());
                 }
             }
         }
     }
+    Ok(quest)
+}
+
+async fn stop_quest_for_update(
+    state: &State<'_, AppState>,
+    app: &tauri::AppHandle,
+) -> Result<(), String> {
+    let quest = cancel_and_join_quest(&state.quest_state).await?;
     if let Some(stopped) = &quest {
         let _ = app.emit("app-update-quest-stopped", &stopped.quest_id);
     }
@@ -2412,6 +2461,7 @@ pub fn run() {
             start_play_activity_quest,
             start_cdp_quest,
             stop_quest,
+            is_background_quest_running,
             create_simulated_game,
             run_simulated_game,
             stop_simulated_game,
