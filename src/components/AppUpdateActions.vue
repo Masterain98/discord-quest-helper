@@ -47,7 +47,7 @@ const error = computed(() => {
         {{ size ? t('version.download_size', { size }) : t('version.download_update') }}
       </Button>
       <Button v-if="version.latestRelease && (!version.status?.can_download || version.updateError)" as="a"
-        :href="version.releasePage" variant="outline" size="sm" target="_blank" rel="noopener noreferrer"
+        :href="version.releasePage" variant="outline" size="sm" class="gap-1.5" target="_blank" rel="noopener noreferrer"
         @click="$emit('openRelease', $event)">
         <ExternalLink class="size-4" />{{ t('version.download') }}
       </Button>

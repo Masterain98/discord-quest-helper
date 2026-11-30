@@ -55,6 +55,7 @@ export const useVersionStore = defineStore('version', () => {
     const hasChecked = ref(false)
     const checkPreRelease = ref(localStorage.getItem('checkPreRelease') === 'true')
     const autoDownload = ref(localStorage.getItem('autoDownloadUpdates') !== 'false')
+    const autoDownloadOnMetered = ref(localStorage.getItem('autoDownloadUpdatesOnMetered') === 'true')
     const progress = ref(0)
 
     const isPreRelease = computed(() => /-rc\d+$/.test(currentVersion.value))
@@ -100,6 +101,7 @@ export const useVersionStore = defineStore('version', () => {
             if (isTauri()) {
                 applyStatus(await invoke<UpdateStatus>('check_app_update', {
                     prerelease: checkPreRelease.value, autoDownload: autoDownload.value,
+                    autoDownloadOnMetered: autoDownloadOnMetered.value,
                 }))
             } else {
                 await checkBrowser()
@@ -183,6 +185,13 @@ export const useVersionStore = defineStore('version', () => {
         void checkForUpdate()
     }
 
+    function setAutoDownloadOnMetered(value: boolean) {
+        if (busy.value || !autoDownload.value) return
+        autoDownloadOnMetered.value = value
+        localStorage.setItem('autoDownloadUpdatesOnMetered', String(value))
+        void checkForUpdate()
+    }
+
     async function initialize() {
         try {
             if (isTauri()) {
@@ -210,6 +219,6 @@ export const useVersionStore = defineStore('version', () => {
         currentVersion, latestRelease, releasePage, status, checkError, updateError, isChecking,
         isDownloading, isInstalling, hasChecked, hasUpdate, isLatest, isPreRelease, checkPreRelease,
         autoDownload, progress, showUpdateIndicator, busy, checkForUpdate, download, install, setCheckPreRelease,
-        setAutoDownload, initialize, dispose,
+        setAutoDownload, autoDownloadOnMetered, setAutoDownloadOnMetered, initialize, dispose,
     }
 })

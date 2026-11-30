@@ -416,6 +416,7 @@
     "restart_install": "再起動して更新",
     "check_now": "更新を確認",
     "auto_download": "更新を自動でダウンロード",
+    "auto_download_on_metered": "従量制課金接続で更新を自動ダウンロード",
     "installing": "アップデートをインストール中",
     "installing_desc": "実行中のタスクを停止し、再起動の準備をしています。",
     "check_failed": "アップデートを確認できませんでした。",

@@ -87,7 +87,7 @@ function openNotesLink(event: MouseEvent) {
         <p v-else class="mt-2 text-muted-foreground">{{ t('version.empty_notes') }}</p>
       </div>
       <AppUpdateActions class="border-t border-border/80 pt-4" @open-release="openPage($event, version.releasePage)">
-        <Button v-if="version.status?.can_download && !version.updateError" as="a" variant="outline" size="sm"
+        <Button v-if="version.status?.can_download && !version.updateError" as="a" variant="outline" size="sm" class="gap-1.5"
           :href="version.releasePage" target="_blank" rel="noopener noreferrer" @click="openPage($event, version.releasePage)">
           <ExternalLink class="size-4" />{{ t('version.github_release') }}
         </Button>

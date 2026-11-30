@@ -416,6 +416,7 @@
     "restart_install": "Redémarrer et mettre à jour",
     "check_now": "Rechercher des mises à jour",
     "auto_download": "Télécharger automatiquement les mises à jour",
+    "auto_download_on_metered": "Télécharger automatiquement les mises à jour sur les connexions limitées",
     "installing": "Installation de la mise à jour",
     "installing_desc": "Arrêt des tâches actives et préparation du redémarrage.",
     "check_failed": "Impossible de rechercher les mises à jour.",

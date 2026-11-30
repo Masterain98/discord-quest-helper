@@ -416,6 +416,7 @@
     "restart_install": "Mulai ulang dan perbarui",
     "check_now": "Periksa pembaruan",
     "auto_download": "Unduh pembaruan secara otomatis",
+    "auto_download_on_metered": "Unduh pembaruan secara otomatis di jaringan berkuota",
     "installing": "Memasang pembaruan",
     "installing_desc": "Menghentikan tugas aktif dan bersiap untuk memulai ulang.",
     "check_failed": "Tidak dapat memeriksa pembaruan.",

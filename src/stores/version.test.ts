@@ -68,10 +68,28 @@ describe('application updates', () => {
             .mockResolvedValueOnce(status({ ready: true }))
         const store = useVersionStore()
         await store.checkForUpdate()
+        expect(store.autoDownloadOnMetered).toBe(false)
+        expect(mocks.invoke).toHaveBeenCalledWith('check_app_update', {
+            prerelease: false, autoDownload: true, autoDownloadOnMetered: false,
+        })
         expect(store.showUpdateIndicator).toBe(true)
         expect(mocks.invoke).toHaveBeenCalledTimes(1)
         await store.download()
         expect(mocks.invoke).toHaveBeenLastCalledWith('download_app_update', { version: '0.13.0', manual: true })
+    })
+
+    it('saves metered auto-download opt-in and checks again with that preference', async () => {
+        mocks.invoke
+            .mockResolvedValueOnce(status({ metered: true }))
+            .mockResolvedValueOnce(status({ metered: true, ready: true, auto_download: false }))
+        const store = useVersionStore()
+        store.setAutoDownloadOnMetered(true)
+        expect(localStorage.setItem).toHaveBeenCalledWith('autoDownloadUpdatesOnMetered', 'true')
+        expect(mocks.invoke).toHaveBeenNthCalledWith(1, 'check_app_update', {
+            prerelease: false, autoDownload: true, autoDownloadOnMetered: true,
+        })
+        await vi.waitFor(() => expect(store.status?.ready).toBe(true))
+        expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'download_app_update', { version: '0.13.0', manual: false })
     })
 
     it('keeps a verified package available after a cleanup error', async () => {
@@ -120,15 +138,19 @@ describe('application updates', () => {
         try {
             await store.initialize()
             expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'check_app_update', {
-                prerelease: true, autoDownload: true,
+                prerelease: true, autoDownload: true, autoDownloadOnMetered: false,
             })
         } finally {
             store.dispose()
         }
     })
 
-    it('respects a saved stable-only preference on an RC build', async () => {
-        vi.mocked(localStorage.getItem).mockImplementation(key => key === 'checkPreRelease' ? 'false' : null)
+    it('restores saved stable-only and metered-download preferences on an RC build', async () => {
+        const savedPreferences: Record<string, string> = {
+            checkPreRelease: 'false',
+            autoDownloadUpdatesOnMetered: 'true',
+        }
+        vi.mocked(localStorage.getItem).mockImplementation(key => savedPreferences[key] ?? null)
         mocks.invoke
             .mockResolvedValueOnce('0.13.0-rc2')
             .mockResolvedValueOnce(status({ current_version: '0.13.0-rc2', auto_download: false }))
@@ -136,7 +158,7 @@ describe('application updates', () => {
         try {
             await store.initialize()
             expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'check_app_update', {
-                prerelease: false, autoDownload: true,
+                prerelease: false, autoDownload: true, autoDownloadOnMetered: true,
             })
         } finally {
             store.dispose()

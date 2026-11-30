@@ -416,6 +416,7 @@
     "restart_install": "Yeniden başlat ve güncelle",
     "check_now": "Güncellemeleri denetle",
     "auto_download": "Güncellemeleri otomatik indir",
+    "auto_download_on_metered": "Tarifeli ağlarda güncellemeleri otomatik indir",
     "installing": "Güncelleme yükleniyor",
     "installing_desc": "Etkin görevler durduruluyor ve yeniden başlatmaya hazırlanılıyor.",
     "check_failed": "Güncellemeler denetlenemedi.",

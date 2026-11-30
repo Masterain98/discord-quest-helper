@@ -418,6 +418,7 @@
     "restart_install": "重启并更新",
     "check_now": "检查更新",
     "auto_download": "自动下载更新",
+    "auto_download_on_metered": "在付费网络下自动下载更新",
     "installing": "正在安装更新",
     "installing_desc": "正在停止当前任务，准备重启应用。",
     "check_failed": "无法检查更新。",

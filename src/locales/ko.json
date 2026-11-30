@@ -416,6 +416,7 @@
     "restart_install": "다시 시작하고 업데이트",
     "check_now": "업데이트 확인",
     "auto_download": "업데이트 자동 다운로드",
+    "auto_download_on_metered": "데이터 통신 연결에서 업데이트 자동 다운로드",
     "installing": "업데이트 설치 중",
     "installing_desc": "실행 중인 작업을 중지하고 다시 시작할 준비를 합니다.",
     "check_failed": "업데이트를 확인할 수 없습니다.",

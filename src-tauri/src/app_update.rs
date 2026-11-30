@@ -192,6 +192,7 @@ struct Pending {
     candidate: Option<(Kind, u64)>,
     prerelease: bool,
     auto_download: bool,
+    auto_download_on_metered: bool,
     error: Option<&'static str>,
 }
 
@@ -209,6 +210,10 @@ pub(crate) struct Snapshot {
 }
 
 impl Pending {
+    fn allows_auto_download(&self, metered: bool) -> bool {
+        self.auto_download && (!metered || self.auto_download_on_metered)
+    }
+
     fn snapshot(&self) -> Snapshot {
         let metered = self.candidate.is_some() && network_metered();
         Snapshot {
@@ -219,8 +224,7 @@ impl Pending {
             ready: self.ready.is_some(),
             can_download: self.candidate.is_some(),
             auto_download: self.candidate.is_some()
-                && self.auto_download
-                && !metered
+                && self.allows_auto_download(metered)
                 && self.ready.is_none(),
             metered,
             error: self.error,
@@ -471,6 +475,7 @@ pub(crate) async fn check_app_update(
     updates: State<'_, Updates>,
     prerelease: bool,
     auto_download: bool,
+    auto_download_on_metered: bool,
 ) -> Result<Snapshot> {
     let mut pending = updates.0.try_lock().map_err(|_| "busy")?;
     let install = installation();
@@ -484,6 +489,7 @@ pub(crate) async fn check_app_update(
     *pending = Pending {
         prerelease,
         auto_download,
+        auto_download_on_metered,
         ready: cached,
         ..Pending::default()
     };
@@ -616,7 +622,7 @@ pub(crate) async fn download_app_update(
     manual: bool,
 ) -> Result<Snapshot> {
     let mut pending = updates.0.try_lock().map_err(|_| "busy")?;
-    if !manual && (!pending.auto_download || network_metered()) {
+    if !manual && !pending.allows_auto_download(network_metered()) {
         return Ok(pending.snapshot());
     }
     let release = pending
@@ -782,6 +788,23 @@ enum Staged {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metered_auto_download_requires_both_preferences() {
+        let mut pending = Pending {
+            auto_download: true,
+            ..Pending::default()
+        };
+        assert!(pending.allows_auto_download(false));
+        assert!(!pending.allows_auto_download(true));
+
+        pending.auto_download_on_metered = true;
+        assert!(pending.allows_auto_download(true));
+
+        pending.auto_download = false;
+        assert!(!pending.allows_auto_download(false));
+        assert!(!pending.allows_auto_download(true));
+    }
 
     #[test]
     fn release_candidates_sort_numerically_and_before_stable() {

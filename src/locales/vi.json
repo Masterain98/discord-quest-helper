@@ -416,6 +416,7 @@
     "restart_install": "Khởi động lại và cập nhật",
     "check_now": "Kiểm tra bản cập nhật",
     "auto_download": "Tự động tải bản cập nhật",
+    "auto_download_on_metered": "Tự động tải bản cập nhật trên mạng tính phí theo lưu lượng",
     "installing": "Đang cài đặt bản cập nhật",
     "installing_desc": "Đang dừng các tác vụ đang chạy và chuẩn bị khởi động lại.",
     "check_failed": "Không thể kiểm tra bản cập nhật.",

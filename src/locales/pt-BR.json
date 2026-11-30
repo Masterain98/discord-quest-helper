@@ -416,6 +416,7 @@
     "restart_install": "Reiniciar e atualizar",
     "check_now": "Verificar atualizações",
     "auto_download": "Baixar atualizações automaticamente",
+    "auto_download_on_metered": "Baixar atualizações automaticamente em conexões limitadas",
     "installing": "Instalando atualização",
     "installing_desc": "Interrompendo as tarefas ativas e preparando a reinicialização.",
     "check_failed": "Não foi possível verificar atualizações.",

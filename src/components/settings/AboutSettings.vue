@@ -244,6 +244,15 @@ function removeBubble(id: number) {
               @update:model-value="versionStore.setAutoDownload"
             />
           </div>
+          <div class="mt-4 flex items-center justify-between gap-3" data-settings-search :data-search-label="t('version.auto_download_on_metered')">
+            <Label class="text-sm font-medium">{{ t('version.auto_download_on_metered') }}</Label>
+            <Switch
+              :aria-label="t('version.auto_download_on_metered')"
+              :model-value="versionStore.autoDownloadOnMetered"
+              :disabled="versionStore.busy || !versionStore.autoDownload"
+              @update:model-value="versionStore.setAutoDownloadOnMetered"
+            />
+          </div>
         </div>
         <AppUpdate />
 

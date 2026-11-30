@@ -416,6 +416,7 @@
     "restart_install": "重新啟動並更新",
     "check_now": "檢查更新",
     "auto_download": "自動下載更新",
+    "auto_download_on_metered": "在計量付費網路上自動下載更新",
     "installing": "正在安裝更新",
     "installing_desc": "正在停止目前的任務，準備重新啟動應用程式。",
     "check_failed": "無法檢查更新。",

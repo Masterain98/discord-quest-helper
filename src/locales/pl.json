@@ -416,6 +416,7 @@
     "restart_install": "Uruchom ponownie i zaktualizuj",
     "check_now": "Sprawdź aktualizacje",
     "auto_download": "Automatycznie pobieraj aktualizacje",
+    "auto_download_on_metered": "Automatycznie pobieraj aktualizacje w połączeniach taryfowych",
     "installing": "Instalowanie aktualizacji",
     "installing_desc": "Zatrzymywanie aktywnych zadań i przygotowywanie do ponownego uruchomienia.",
     "check_failed": "Nie udało się sprawdzić aktualizacji.",

@@ -416,6 +416,7 @@
     "restart_install": "Neustarten und aktualisieren",
     "check_now": "Nach Updates suchen",
     "auto_download": "Updates automatisch herunterladen",
+    "auto_download_on_metered": "Updates über getaktete Verbindungen automatisch herunterladen",
     "installing": "Update wird installiert",
     "installing_desc": "Laufende Aufgaben werden beendet und der Neustart wird vorbereitet.",
     "check_failed": "Die Suche nach Updates ist fehlgeschlagen.",

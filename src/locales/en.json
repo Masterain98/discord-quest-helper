@@ -418,6 +418,7 @@
     "restart_install": "Restart and update",
     "check_now": "Check for updates",
     "auto_download": "Automatically download updates",
+    "auto_download_on_metered": "Automatically download updates on metered networks",
     "installing": "Installing update",
     "installing_desc": "Stopping active tasks and preparing to restart.",
     "check_failed": "Could not check for updates.",
