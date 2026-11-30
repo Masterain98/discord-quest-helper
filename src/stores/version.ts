@@ -56,7 +56,6 @@ export const useVersionStore = defineStore('version', () => {
     const checkPreRelease = ref(localStorage.getItem('checkPreRelease') === 'true')
     const autoDownload = ref(localStorage.getItem('autoDownloadUpdates') !== 'false')
     const progress = ref(0)
-    const dismissedVersion = ref<string | null>(null)
 
     const isPreRelease = computed(() => /-rc\d+$/.test(currentVersion.value))
     const hasUpdate = computed(() => latestRelease.value !== null)
@@ -64,9 +63,7 @@ export const useVersionStore = defineStore('version', () => {
     const busy = computed(() => isChecking.value || isDownloading.value || isInstalling.value)
     const releasePage = computed(() => status.value?.page ?? (latestRelease.value
         ? `${RELEASES}/tag/${latestRelease.value.tag_name}` : RELEASES))
-    const showBanner = computed(() => hasUpdate.value
-        && dismissedVersion.value !== latestRelease.value?.tag_name
-        && !isDownloading.value
+    const showUpdateIndicator = computed(() => hasUpdate.value
         && (!status.value?.auto_download || status.value?.ready || !!updateError.value))
     let timer: ReturnType<typeof setInterval> | undefined
 
@@ -209,14 +206,10 @@ export const useVersionStore = defineStore('version', () => {
         timer = undefined
     }
 
-    function dismiss() {
-        dismissedVersion.value = latestRelease.value?.tag_name ?? null
-    }
-
     return {
         currentVersion, latestRelease, releasePage, status, checkError, updateError, isChecking,
         isDownloading, isInstalling, hasChecked, hasUpdate, isLatest, isPreRelease, checkPreRelease,
-        autoDownload, progress, showBanner, busy, checkForUpdate, download, install, setCheckPreRelease,
-        setAutoDownload, initialize, dispose, dismiss,
+        autoDownload, progress, showUpdateIndicator, busy, checkForUpdate, download, install, setCheckPreRelease,
+        setAutoDownload, initialize, dispose,
     }
 })

@@ -21,7 +21,6 @@ import { useI18n } from 'vue-i18n'
 import { Languages, LoaderCircle, LogIn, Moon, PanelLeftClose, PanelLeftOpen, Sun, X, Check } from 'lucide-vue-next'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, TooltipProvider, DropdownMenuRadioGroup, DropdownMenuRadioItem } from 'radix-vue'
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription } from '@/components/ui/alert-dialog'
-import AppUpdate from './components/AppUpdate.vue'
 import AccountMenu from './components/AccountMenu.vue'
 import AppNavigation, { type AppTab } from './components/AppNavigation.vue'
 import AppRailSequence from './components/AppRailSequence.vue'
@@ -359,7 +358,6 @@ watch(
 
             <main class="app-workspace-scroll" tabindex="-1">
               <div class="app-content" :class="{ 'app-content-immersive': immersiveGameIdle, 'app-content-login': currentTab === 'home' && !authStore.user, 'app-content-game': currentTab === 'game', 'app-content-console': currentTab === 'console' }">
-                <AppUpdate v-if="!immersiveGameIdle && versionStore.hasUpdate && !(currentTab === 'settings' && selectedSection === 'about')" banner />
                 <AlertDialog :open="versionStore.isInstalling">
                   <AlertDialogContent>
                     <AlertDialogTitle class="flex items-center gap-2">

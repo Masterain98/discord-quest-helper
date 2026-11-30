@@ -48,12 +48,17 @@ describe('application updates', () => {
     })
 
     it('prompts after the automatic download is ready', async () => {
-        mocks.invoke.mockResolvedValueOnce(status()).mockResolvedValueOnce(status({ ready: true, auto_download: false }))
         const store = useVersionStore()
+        let indicatorDuringDownload: boolean | undefined
+        mocks.invoke.mockResolvedValueOnce(status()).mockImplementationOnce(async () => {
+            indicatorDuringDownload = store.showUpdateIndicator
+            return status({ ready: true })
+        })
         await store.checkForUpdate()
         expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'download_app_update', { version: '0.13.0', manual: false })
+        expect(indicatorDuringDownload).toBe(false)
         expect(store.status?.ready).toBe(true)
-        expect(store.showBanner).toBe(true)
+        expect(store.showUpdateIndicator).toBe(true)
         expect(store.latestRelease?.body).toBe('## Changes')
     })
 
@@ -63,7 +68,7 @@ describe('application updates', () => {
             .mockResolvedValueOnce(status({ ready: true }))
         const store = useVersionStore()
         await store.checkForUpdate()
-        expect(store.showBanner).toBe(true)
+        expect(store.showUpdateIndicator).toBe(true)
         expect(mocks.invoke).toHaveBeenCalledTimes(1)
         await store.download()
         expect(mocks.invoke).toHaveBeenLastCalledWith('download_app_update', { version: '0.13.0', manual: true })
@@ -103,7 +108,7 @@ describe('application updates', () => {
         const store = useVersionStore()
         await store.checkForUpdate()
         expect(mocks.invoke).toHaveBeenCalledTimes(1)
-        expect(store.showBanner).toBe(true)
+        expect(store.showUpdateIndicator).toBe(true)
         expect(store.releasePage).toContain('/releases/tag/0.13.0')
     })
 
