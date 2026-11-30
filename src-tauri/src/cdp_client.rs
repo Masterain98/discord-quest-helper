@@ -23,10 +23,74 @@ pub async fn ensure_supported_automation_client(port: u16) -> Result<(), String>
     supported_automation_endpoint(port).await.map(|_| ())
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct AutomationEndpointIdentity {
     browser_socket: String,
     user_agent: String,
+}
+
+#[derive(Clone)]
+pub(crate) struct QuestCleanupSession {
+    pub(crate) port: u16,
+    endpoint: AutomationEndpointIdentity,
+    owners: Vec<(u32, u64)>,
+}
+
+impl QuestCleanupSession {
+    pub(crate) async fn capture(port: u16) -> Result<Self, String> {
+        let endpoint = supported_automation_endpoint(port).await?;
+        let owners = tauri::async_runtime::spawn_blocking(move || {
+            discord_cdp_launch_core::cdp_diagnostic_processes(&[], None, port)
+                .into_iter()
+                .filter(|process| process.remote_debugging_port == Some(port))
+                .map(|process| {
+                    let started = process.start_time.filter(|value| *value != 0)?;
+                    process.provider_id?;
+                    Some((process.pid, started))
+                })
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default()
+        });
+        let owners = owners.await.unwrap_or_default();
+        Ok(Self {
+            port,
+            endpoint,
+            owners,
+        })
+    }
+
+    pub(crate) async fn needs_cleanup(&self) -> Result<bool> {
+        if self.is_original_endpoint().await {
+            // An empty page list from the same browser confirms the renderer
+            // is gone. A failed listing is inconclusive.
+            if get_cdp_targets(self.port)
+                .await
+                .is_ok_and(|targets| targets.iter().all(|target| target.target_type != "page"))
+                && self.is_original_endpoint().await
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        let owners = self.owners.clone();
+        let gone = !owners.is_empty()
+            && tauri::async_runtime::spawn_blocking(move || {
+                owners.into_iter().all(|(pid, started)| {
+                    discord_cdp_launch_core::process_instance_has_exited(pid, started)
+                })
+            })
+            .await?;
+        if gone {
+            return Ok(false);
+        }
+        anyhow::bail!("The original Discord session may still be running, but its CDP endpoint could not be verified")
+    }
+
+    async fn is_original_endpoint(&self) -> bool {
+        read_browser_metadata(self.port)
+            .await
+            .is_ok_and(|metadata| endpoint_identity(&metadata).as_ref() == Ok(&self.endpoint))
+    }
 }
 
 async fn supported_automation_endpoint(port: u16) -> Result<AutomationEndpointIdentity, String> {
@@ -1253,15 +1317,21 @@ pub async fn capture_discord_auth_via_cdp(
 ///
 /// This is used for best-effort cleanup, ensuring spoof state is removed even when
 /// Discord exposes multiple page targets and the "active" one changes between calls.
-pub async fn execute_js_via_all_discord_targets(
+pub(crate) async fn execute_js_via_discord_targets(
     port: u16,
     js_code: &str,
     await_promise: bool,
     timeout_secs: u64,
+    session: Option<&QuestCleanupSession>,
 ) -> Result<Vec<CdpTargetExecutionResult>> {
     use crate::logger::{log, LogCategory, LogLevel};
 
     let targets = get_cdp_targets(port).await?;
+    if let Some(session) = session {
+        if !session.is_original_endpoint().await {
+            anyhow::bail!("The Discord browser changed before cleanup");
+        }
+    }
 
     let selected_targets: Vec<_> = select_discord_targets(&targets)
         .into_iter()
@@ -1748,6 +1818,24 @@ pub(crate) fn read_fixture_http_request(stream: &mut std::net::TcpStream) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn unreachable_cleanup_endpoint_requires_evidence_the_original_process_exited() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let mut session = QuestCleanupSession {
+            port,
+            endpoint: AutomationEndpointIdentity {
+                browser_socket: "fixture".into(),
+                user_agent: "fixture".into(),
+            },
+            owners: Vec::new(),
+        };
+        assert!(session.needs_cleanup().await.is_err());
+        session.owners.push((u32::MAX, 1));
+        assert!(!session.needs_cleanup().await.unwrap());
+    }
 
     #[tokio::test]
     async fn automation_preflight_identifies_wrappers_without_renderer_injection() {

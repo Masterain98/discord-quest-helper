@@ -404,6 +404,7 @@
     "keep_alive_simulate_only": "Only applies to process-simulated quests; CDP quests drop their presence as soon as they complete."
   },
   "version": {
+    "restart_install_desc": "Restarting to install the update stops active quests, game simulations, and idle sessions.",
     "updates": "Updates",
     "ready": "Update ready",
     "later": "Later",

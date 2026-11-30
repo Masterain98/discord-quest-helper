@@ -894,6 +894,8 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startVideo(questId: string, secondsNeeded: number, initialProgress: number) {
+    if (updateInProgress) return
+    const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = questId
     try {
@@ -907,6 +909,7 @@ export const useQuestsStore = defineStore('quests', () => {
         await startVideoQuest(questId, secondsNeeded, progressPct, speedMultiplier.value, heartbeatInterval.value)
       }
 
+      if (!canContinueStart(startEpoch)) return
       activeQuestId.value = questId
       activeQuestType.value = 'video'
       activeQuestProgress.value = progressPct
@@ -925,11 +928,14 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startStream(questId: string, streamKey: string, secondsNeeded: number, initialProgress: number) {
+    if (updateInProgress) return
+    const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = questId
     try {
       const progressPct = (secondsNeeded > 0) ? (initialProgress / secondsNeeded) * 100 : 0
       await startStreamQuest(questId, streamKey, secondsNeeded, progressPct)
+      if (!canContinueStart(startEpoch)) return
       activeQuestId.value = questId
       activeQuestType.value = 'stream'
       activeQuestProgress.value = progressPct
@@ -947,6 +953,8 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startPlay(quest: Quest, secondsNeeded: number, initialProgress: number, selectedExeName?: string) {
+    if (updateInProgress) return
+    const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = quest.id
     error.value = null
@@ -972,6 +980,7 @@ export const useQuestsStore = defineStore('quests', () => {
           initialProgress,
           cdpPort.value
         )
+          if (!canContinueStart(startEpoch)) return
 
         activeQuestId.value = quest.id
         activeQuestType.value = 'game'
@@ -992,6 +1001,7 @@ export const useQuestsStore = defineStore('quests', () => {
           secondsNeeded,
           progressPct
         )
+          if (!canContinueStart(startEpoch)) return
 
         activeQuestId.value = quest.id
         activeQuestType.value = 'game'
@@ -1008,6 +1018,7 @@ export const useQuestsStore = defineStore('quests', () => {
         // 2. Fetch detectable games to find executable name
         // Use cached list if available
         const gamesList = await getDetectableGames()
+        if (!canContinueStart(startEpoch)) return
         const game = gamesList.find(g => g.id === appId)
         if (!game) throw new Error(`Game not found in Discord's detectable list (AppID: ${appId})`)
 
@@ -1021,6 +1032,7 @@ export const useQuestsStore = defineStore('quests', () => {
         // the case the soft error below exists to prevent. Resolves instantly
         // once loaded.
         const caps = await initPlatformCapabilities()
+        if (!canContinueStart(startEpoch)) return
         if (!caps) {
           throw new Error('Unable to determine platform capabilities. Please try again.')
         }
@@ -1057,13 +1069,16 @@ export const useQuestsStore = defineStore('quests', () => {
         // 3. Resolve the configured simulation directory once so create and
         // run always use the same path for this quest.
         const installPath = await initSimulationPath()
+        if (!canContinueStart(startEpoch)) return
 
         // 4. Create simulated game executable
         await createSimulatedGame(installPath, exeName, appId)
+        if (!canContinueStart(startEpoch)) return
         activeGameExe.value = exeName
 
         // 5. Run simulated game
         await runSimulatedGame(game.name, installPath, exeName, appId)
+        if (!canContinueStart(startEpoch)) return
 
         // 6. Connect RPC
         const activity = {
@@ -1076,6 +1091,7 @@ export const useQuestsStore = defineStore('quests', () => {
         }
 
         await connectToDiscordRpc(JSON.stringify(activity), 'connect')
+        if (!canContinueStart(startEpoch)) return
 
         // 7. Update state
         activeQuestId.value = quest.id
@@ -1091,7 +1107,9 @@ export const useQuestsStore = defineStore('quests', () => {
       }
       try {
         await startGameSimulationUsage(appId, appName)
+        if (!canContinueStart(startEpoch)) return
       } catch (historyError) {
+        if (!canContinueStart(startEpoch)) return
         // A quest must not keep running without its account-scoped history
         // segment: roll back the started work and fail the start so the UI does
         // not report success for a simulation that cannot be recorded.
@@ -1101,6 +1119,7 @@ export const useQuestsStore = defineStore('quests', () => {
       }
       notifyStarted(quest.id, notificationEpoch, secondsNeeded - initialProgress, 1, quest)
     } catch (e) {
+      if (!canContinueStart(startEpoch)) return
       error.value = e instanceof Error ? e.message : String(e)
       // Clean up if started (only for simulate mode)
       if (activeGameExe.value) {
@@ -1120,6 +1139,8 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startActivity(quest: Quest) {
+    if (updateInProgress) return
+    const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = quest.id
     error.value = null
@@ -1181,6 +1202,7 @@ export const useQuestsStore = defineStore('quests', () => {
         cdpPort.value,
         checkpointTimes
       )
+        if (!canContinueStart(startEpoch)) return
 
       activeQuestId.value = quest.id
       activeQuestType.value = 'activity'
@@ -1200,6 +1222,8 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function startPlayActivity(quest: Quest, secondsNeeded: number, initialProgress: number) {
+    if (updateInProgress) return
+    const startEpoch = updateStartEpoch
     const notificationEpoch = notificationGeneration
     startingQuestId.value = quest.id
     error.value = null
@@ -1236,10 +1260,13 @@ export const useQuestsStore = defineStore('quests', () => {
         heartbeatInterval.value,
         gamePollingInterval.value
       )
+      if (!canContinueStart(startEpoch)) return
       const appName = quest.config.application?.name || quest.config.messages.game_title || 'Activity'
       try {
         await startGameSimulationUsage(appId, appName)
+        if (!canContinueStart(startEpoch)) return
       } catch (historyError) {
+        if (!canContinueStart(startEpoch)) return
         // Roll back the already-started activity simulation; running it without
         // an account-scoped history segment would silently break accounting.
         const detail = historyError instanceof Error ? historyError.message : String(historyError)
@@ -1254,6 +1281,7 @@ export const useQuestsStore = defineStore('quests', () => {
       }
       notifyStarted(quest.id, notificationEpoch, secondsNeeded - initialProgress, 1, quest)
     } catch (e) {
+      if (!canContinueStart(startEpoch)) return
       if (!preserveActiveState && activeQuestId.value === quest.id) {
         activeQuestId.value = null
         activeQuestType.value = null
@@ -1812,24 +1840,52 @@ export const useQuestsStore = defineStore('quests', () => {
     }
   }
 
+  let updateStartEpoch = 0
+  let updateInProgress = false
+
+  function canContinueStart(epoch: number) {
+    return !updateInProgress && updateStartEpoch === epoch
+  }
+
   function pauseQueueForUpdate() {
+    updateInProgress = true
+    updateStartEpoch++
     queueStartRevision++
     cancelQueueAdvance()
-    cancelKeepAlive()
     isQueueRunning.value = false
     preparingQueuedQuestId.value = null
   }
 
-  function acknowledgeUpdateCleanup() {
+  function resumeActivityStartsAfterUpdate() {
+    updateInProgress = false
+  }
+
+  function acknowledgeStoppedQuest(questId: string) {
+    if (activeQuestId.value === questId) clearActiveQuest()
+  }
+
+  function acknowledgeStoppedQuestGame(executable: string) {
+    if (activeGameExe.value !== executable) return
+    cancelKeepAlive()
+    activeGameExe.value = null
+    clearActiveQuest()
+  }
+
+  function clearActiveQuest() {
     activeQuestId.value = null
     activeQuestType.value = null
     activeQuestProgress.value = 0
     activeQuestTargetDuration.value = 0
     localProgress.value = 0
-    activeGameExe.value = null
     stopProgressSimulation()
     stopPolling()
     cleanupListeners()
+  }
+
+  function acknowledgeUpdateCleanup() {
+    cancelKeepAlive()
+    activeGameExe.value = null
+    clearActiveQuest()
   }
 
   function resetForLogout() {
@@ -2041,6 +2097,9 @@ export const useQuestsStore = defineStore('quests', () => {
     getDetectableGames,
     resetForLogout,
     pauseQueueForUpdate,
+    resumeActivityStartsAfterUpdate,
+    acknowledgeStoppedQuest,
+    acknowledgeStoppedQuestGame,
     acknowledgeUpdateCleanup,
     initCdpMode,
     // Platform capabilities + Linux soft-error recovery

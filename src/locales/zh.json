@@ -404,6 +404,7 @@
     "keep_alive_simulate_only": "仅适用于进程模拟任务；CDP 任务完成后会立即结束存在状态。"
   },
   "version": {
+    "restart_install_desc": "重启安装更新会停止正在运行的任务、游戏模拟和挂机。",
     "updates": "软件更新",
     "ready": "更新已就绪",
     "later": "稍后",

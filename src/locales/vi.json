@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "Chỉ áp dụng cho Quest mô phỏng tiến trình; Quest CDP ngắt hiện diện ngay khi hoàn thành."
   },
   "version": {
+    "restart_install_desc": "Khởi động lại để cài đặt bản cập nhật sẽ dừng nhiệm vụ, mô phỏng trò chơi và các phiên chạy treo đang hoạt động.",
     "updates": "Bản cập nhật",
     "ready": "Bản cập nhật đã sẵn sàng",
     "later": "Để sau",

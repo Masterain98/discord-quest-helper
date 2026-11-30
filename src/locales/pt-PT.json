@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "Aplica-se apenas a Quests com jogo simulado; as Quests CDP terminam a presença assim que concluem."
   },
   "version": {
+    "restart_install_desc": "Reiniciar para instalar a atualização interrompe missões, simulações de jogos e sessões de inatividade em curso.",
     "updates": "Atualizações",
     "ready": "Atualização pronta",
     "later": "Mais tarde",

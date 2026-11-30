@@ -153,6 +153,22 @@ describe('post-quest keep-alive', () => {
     expect(mocks.dispatchNotification.mock.calls.filter(([event]) => event.kind === 'quest_completed')).toHaveLength(1)
   })
 
+  it('keeps its scheduled teardown if an update fails before stopping the simulated game', async () => {
+    const store = await runningStore()
+    store.postQuestKeepAliveEnabled = true
+    store.postQuestKeepAlive = { mode: 'fixed', fixed: 1, min: 1, max: 1 }
+    await complete()
+    const originalDeadline = store.keepAliveEndsAt
+
+    store.pauseQueueForUpdate()
+    store.resumeActivityStartsAfterUpdate()
+    expect(store.keepAliveEndsAt).toBe(originalDeadline)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.stopSimulatedGame).toHaveBeenCalledExactlyOnceWith('first.exe')
+    expect(store.keepAliveEndsAt).toBeNull()
+  })
+
   it.each(['event', 'polling'])('advances tasks added during a single quest keep-alive after %s completion', async source => {
     const first = quest('first', 'PLAY_ON_DESKTOP')
     const second = quest('second', 'WATCH_VIDEO')

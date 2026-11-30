@@ -87,17 +87,33 @@ pub fn create_activity(activity_json: String) -> Result<CreateActivityResult, St
     })
 }
 
-pub async fn set_activity(activity_json: String) -> Result<Client, String> {
+pub async fn set_activity(
+    activity_json: String,
+    cancellation: &mut tokio::sync::watch::Receiver<u64>,
+) -> Result<Option<Client>, String> {
     let activity_result: CreateActivityResult = create_activity(activity_json)?;
     let app_id: i64 = activity_result.app_id as i64;
     let activity_builder = activity_result.activity;
 
-    let client = rpc::make_client(app_id, rpc::ds::Subscriptions::ACTIVITY).await;
-    client
-        .discord
-        .update_activity(activity_builder)
-        .await
-        .map_err(|e| format!("Failed to update activity: {}", e))?;
-
-    Ok(client)
+    let Some(client) =
+        rpc::make_client(app_id, rpc::ds::Subscriptions::ACTIVITY, cancellation).await?
+    else {
+        return Ok(None);
+    };
+    let result = tokio::select! {
+        biased;
+        _ = cancellation.changed() => Ok(false),
+        result = tokio::time::timeout(std::time::Duration::from_secs(8), client.discord.update_activity(activity_builder)) => {
+            match result {
+                Ok(Ok(_)) => Ok(true),
+                Ok(Err(error)) => Err(format!("Failed to update activity: {error}")),
+                Err(_) => Err("Timed out updating Discord RPC activity".into()),
+            }
+        },
+    };
+    if matches!(result, Ok(true)) {
+        return Ok(Some(client));
+    }
+    client.discord.disconnect().await;
+    result.map(|_| None)
 }

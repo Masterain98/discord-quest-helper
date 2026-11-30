@@ -5,13 +5,16 @@ use std::io::{self, BufReader, Read, Write};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tauri::utils::{config::BundleType, platform::bundle_type};
-use windows::core::{w, PCWSTR, PWSTR};
+use windows::core::{w, HRESULT, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
+};
 use windows::Win32::Networking::NetworkListManager::*;
 use windows::Win32::Storage::FileSystem::{
     MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
@@ -26,6 +29,8 @@ use windows::Win32::System::Com::{
 use super::{Download, Installation, Kind, Result};
 
 const ORIGINAL_EXE: &str = "DQH_ORIGINAL_EXE";
+const TRIAL_JOB: &str = "DQH_PORTABLE_TRIAL_JOB";
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(45);
 const WORKER: &str = "--apply-portable-update";
 const RECOVERY_WORKER: &str = "--recover-portable-update";
 const MAIN: &str = "discord-quest-helper.exe";
@@ -40,6 +45,7 @@ const REPARSE_POINT: u32 = 0x400;
 
 static ORIGINAL: OnceLock<PathBuf> = OnceLock::new();
 static PORTABLE_LOCK: OnceLock<File> = OnceLock::new();
+static TRIAL: OnceLock<PathBuf> = OnceLock::new();
 
 pub(crate) fn startup() -> bool {
     let argument = env::args_os().nth(1);
@@ -58,6 +64,8 @@ pub(crate) fn startup() -> bool {
     let current = env::current_exe().ok();
     let inherited = env::var_os(ORIGINAL_EXE);
     env::remove_var(ORIGINAL_EXE);
+    let trial = env::var_os(TRIAL_JOB).map(PathBuf::from);
+    env::remove_var(TRIAL_JOB);
     let origin = if current
         .as_deref()
         .is_some_and(crate::runtime_identity::is_temporary_executable)
@@ -70,10 +78,27 @@ pub(crate) fn startup() -> bool {
         .filter(|path| path.is_absolute())
         .and_then(|path| fs::canonicalize(path).ok())
     else {
-        return false;
+        return trial.is_some();
     };
     let _ = ORIGINAL.set(origin.clone());
     if bundle_type().is_some() || !portable_marker(&origin) || super::key().is_err() {
+        return trial.is_some();
+    }
+    if let Some(stage) = trial {
+        if open_work_directory(&origin)
+            .ok()
+            .and_then(|work| recovery_job(&work).ok().flatten())
+            .as_ref()
+            != Some(&stage)
+        {
+            return true;
+        }
+        let _ = TRIAL.set(stage.clone());
+        std::thread::spawn(move || {
+            if wait_for_trial_commit(&stage).is_err() {
+                std::process::exit(1);
+            }
+        });
         return false;
     }
     match open_work_directory(&origin).and_then(|directory| enter_portable(&directory)) {
@@ -102,6 +127,50 @@ pub(crate) fn original_exe() -> Option<&'static Path> {
 pub(crate) fn set_launch_origin(command: &mut Command) {
     if let Some(path) = original_exe() {
         command.env(ORIGINAL_EXE, path);
+    }
+    if let Some(stage) = TRIAL.get() {
+        command.env(TRIAL_JOB, stage);
+    }
+}
+
+pub(crate) fn trial_startup() -> bool {
+    TRIAL.get().is_some()
+}
+
+pub(super) fn acknowledge_startup() -> io::Result<()> {
+    let Some(stage) = TRIAL.get() else {
+        return Ok(());
+    };
+    let work = stage
+        .parent()
+        .ok_or_else(|| io::Error::other("missing trial directory"))?;
+    File::create_new(stage.join("ready"))?.sync_all()?;
+    wait_for_trial_commit(stage)?;
+    let lock = open_lock(work)?;
+    lock.lock_shared()?;
+    File::create_new(stage.join("accepted"))?;
+    let _ = PORTABLE_LOCK.set(lock);
+    Ok(())
+}
+
+fn wait_for_trial_commit(stage: &Path) -> io::Result<()> {
+    let work = stage
+        .parent()
+        .ok_or_else(|| io::Error::other("missing trial directory"))?;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    loop {
+        if stage.join("cancelled").exists() {
+            return Err(io::Error::other("portable startup was cancelled"));
+        }
+        if regular_file(&stage.join("committed")) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline
+            || (!work.join("journal").exists() && !regular_file(&stage.join("committed")))
+        {
+            return Err(io::Error::other("portable startup did not commit"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -286,14 +355,32 @@ fn wide(value: &OsStr) -> Vec<u16> {
 fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let from = wide(from.as_os_str());
     let to = wide(to.as_os_str());
-    unsafe {
-        MoveFileExW(
-            PCWSTR(from.as_ptr()),
-            PCWSTR(to.as_ptr()),
-            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
-        )
+    let deadline = Instant::now() + Duration::from_millis(400);
+    loop {
+        let result = unsafe {
+            MoveFileExW(
+                PCWSTR(from.as_ptr()),
+                PCWSTR(to.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        match result {
+            Ok(()) => return Ok(()),
+            Err(error)
+                if [
+                    ERROR_ACCESS_DENIED,
+                    ERROR_SHARING_VIOLATION,
+                    ERROR_LOCK_VIOLATION,
+                ]
+                .iter()
+                .any(|code| error.code() == HRESULT::from_win32(code.0))
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => return Err(io::Error::other(error)),
+        }
     }
-    .map_err(io::Error::other)
 }
 
 fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
@@ -368,9 +455,12 @@ fn collect_finished_jobs(work: &Path) {
         if entry.file_name().to_str().is_some_and(job_name)
             && ordinary_directory(&path)
             && regular_file(&path.join("finished"))
+            && (!path.join("committed").exists() || path.join("accepted").exists())
             && fs::remove_file(path.join(WORKER_EXE)).is_ok()
         {
-            let _ = fs::remove_file(path.join("finished"));
+            for name in ["finished", "ready", "accepted", "committed", "cancelled"] {
+                let _ = fs::remove_file(path.join(name));
+            }
             let _ = fs::remove_dir(path);
         }
     }
@@ -403,7 +493,10 @@ fn recovery_job(work: &Path) -> io::Result<Option<PathBuf>> {
 fn recover(work: &Path, exe: &Path) -> io::Result<()> {
     if let Some(stage) = recovery_job(work)? {
         let targets = targets(exe)?;
-        for (name, destination) in FILES.iter().zip(targets) {
+        let mut restore = Vec::new();
+        // Restore the main file first. A mapped main executable must not leave
+        // a running new version paired with the restored old bridge.
+        for (name, destination) in FILES.iter().zip(targets).rev() {
             let backup = stage.join(format!("{name}.previous"));
             if !regular_file(&backup) {
                 return Err(io::Error::other("portable update backup is missing"));
@@ -414,7 +507,25 @@ fn recover(work: &Path, exe: &Path) -> io::Result<()> {
             let mut staged = tempfile::NamedTempFile::new_in(&stage)?;
             io::copy(&mut File::open(backup)?, &mut staged)?;
             staged.as_file().sync_all()?;
-            replace(staged.path(), &destination)?;
+            restore.push((staged.into_temp_path(), destination));
+        }
+        let compensate_main = if restore.len() == 2 && regular_file(exe) {
+            let mut current = tempfile::NamedTempFile::new_in(&stage)?;
+            io::copy(&mut File::open(exe)?, &mut current)?;
+            current.as_file().sync_all()?;
+            Some(current.into_temp_path())
+        } else {
+            None
+        };
+        for (index, (staged, destination)) in restore.iter().enumerate() {
+            if let Err(error) = replace(staged, destination) {
+                if index == 1 {
+                    if let Some(current) = compensate_main {
+                        replace(&current, exe)?;
+                    }
+                }
+                return Err(error);
+            }
         }
         fs::remove_file(work.join("journal"))?;
     }
@@ -458,14 +569,44 @@ fn unpack(stage: &Path, request: &Request) -> io::Result<()> {
     Ok(())
 }
 
-fn relaunch(exe: &Path) -> io::Result<()> {
-    Command::new(exe)
-        .current_dir(
-            exe.parent()
-                .ok_or_else(|| io::Error::other("missing installation path"))?,
-        )
-        .spawn()
-        .map(|_| ())
+fn relaunch(exe: &Path, trial: Option<&Path>) -> io::Result<Child> {
+    let mut command = Command::new(exe);
+    command.current_dir(
+        exe.parent()
+            .ok_or_else(|| io::Error::other("missing installation path"))?,
+    );
+    if let Some(stage) = trial {
+        command.env(TRIAL_JOB, stage);
+    }
+    command.spawn()
+}
+
+fn confirm_trial_startup(work: &Path, stage: &Path, exe: &Path) -> io::Result<()> {
+    let mut child = relaunch(exe, Some(stage))?;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    let result = (|| {
+        while !regular_file(&stage.join("ready")) {
+            // The bootstrap exits successfully after spawning the temporary
+            // runtime. Only the runtime can acknowledge a mounted UI.
+            if child.try_wait()?.is_some_and(|status| !status.success())
+                || Instant::now() >= deadline
+            {
+                return Err(io::Error::other("the updated app did not finish starting"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        replace(&work.join("journal"), &stage.join("committed"))
+    })();
+    if result.is_err() {
+        let _ = File::create_new(stage.join("cancelled"));
+        // Reap only the bootstrap we started. The temporary runtime watches
+        // the transaction itself and never maps the installed executable.
+        if child.try_wait().ok().flatten().is_none() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    result
 }
 
 fn lock_work(work: &Path) -> io::Result<File> {
@@ -520,8 +661,7 @@ fn apply(work: &Path, stage: &Path, exe: &Path) -> io::Result<()> {
         for (name, destination) in FILES.iter().zip(targets) {
             replace(&stage.join(format!("{name}.next")), &destination)?;
         }
-        relaunch(exe)?;
-        fs::remove_file(work.join("journal"))
+        confirm_trial_startup(work, stage, exe)
     })();
     if result.is_err() {
         recover(work, exe)?;
@@ -567,7 +707,7 @@ fn run_worker(recovery: bool) -> io::Result<()> {
             if let Some(previous) = previous {
                 finish_job(&previous);
             }
-            relaunch(&exe)
+            relaunch(&exe, None).map(|_| ())
         })()
     } else {
         apply(work, stage, &exe)
@@ -575,7 +715,7 @@ fn run_worker(recovery: bool) -> io::Result<()> {
     if result.is_err() {
         let _ = File::create_new(work.join("failed"));
         if !recovery && !work.join("journal").exists() {
-            let _ = relaunch(&exe);
+            let _ = relaunch(&exe, None);
         }
     }
     // Keep the transaction files for startup recovery when the journal remains.
@@ -658,5 +798,30 @@ mod tests {
             .unwrap();
         recover(&root, &exe).unwrap();
         assert!(!root.join("journal").exists());
+    }
+
+    #[test]
+    fn recovery_preserves_the_new_pair_if_either_replacement_is_blocked() {
+        let temp = tempfile::tempdir().unwrap();
+        let exe = temp.path().join(MAIN);
+        let bridge = temp.path().join(BRIDGE);
+        let root = open_work_directory(&exe).unwrap();
+        let job = root.join("job-lockedpair");
+        fs::create_dir(&job).unwrap();
+        fs::write(root.join("journal"), "job-lockedpair").unwrap();
+        fs::write(&exe, b"new main").unwrap();
+        fs::write(&bridge, b"new bridge").unwrap();
+        fs::write(job.join(format!("{MAIN}.previous")), b"old main").unwrap();
+        fs::write(job.join(format!("{BRIDGE}.previous")), b"old bridge").unwrap();
+        for path in [&exe, &bridge] {
+            let _hold = File::options().read(true).share_mode(1).open(path).unwrap();
+            assert!(recover(&root, &exe).is_err());
+            assert_eq!(fs::read(&exe).unwrap(), b"new main");
+            assert_eq!(fs::read(&bridge).unwrap(), b"new bridge");
+            assert!(root.join("journal").exists());
+        }
+        recover(&root, &exe).unwrap();
+        assert_eq!(fs::read(&exe).unwrap(), b"old main");
+        assert_eq!(fs::read(&bridge).unwrap(), b"old bridge");
     }
 }

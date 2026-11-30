@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "Hanya berlaku untuk Quest simulasi proses; Quest CDP memutus presence begitu selesai."
   },
   "version": {
+    "restart_install_desc": "Memulai ulang untuk memasang pembaruan akan menghentikan misi, simulasi gim, dan sesi idle yang aktif.",
     "updates": "Pembaruan",
     "ready": "Pembaruan siap",
     "later": "Nanti",

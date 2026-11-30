@@ -144,9 +144,14 @@ export const useVersionStore = defineStore('version', () => {
         isInstalling.value = true
         updateError.value = null
         const quests = useQuestsStore()
-        quests.pauseQueueForUpdate()
+        let unlistenCleanup: (() => void) | undefined
+        let unlistenQuest: (() => void) | undefined
+        let unlistenGame: (() => void) | undefined
         let unlisten: (() => void) | undefined
         try {
+            unlistenCleanup = await listen('app-update-cleanup-started', () => quests.pauseQueueForUpdate())
+            unlistenQuest = await listen<string>('app-update-quest-stopped', ({ payload }) => quests.acknowledgeStoppedQuest(payload))
+            unlistenGame = await listen<string>('app-update-game-stopped', ({ payload }) => quests.acknowledgeStoppedQuestGame(payload))
             unlisten = await listen('app-update-work-stopped', () => quests.acknowledgeUpdateCleanup())
             await invoke('install_app_update', { version })
         } catch (error) {
@@ -156,7 +161,11 @@ export const useVersionStore = defineStore('version', () => {
             }
             isInstalling.value = false
         } finally {
+            unlistenCleanup?.()
+            unlistenQuest?.()
+            unlistenGame?.()
             unlisten?.()
+            if (!isInstalling.value) quests.resumeActivityStartsAfterUpdate()
         }
     }
 
@@ -179,10 +188,14 @@ export const useVersionStore = defineStore('version', () => {
 
     async function initialize() {
         try {
-            const response = await fetch('/version.txt')
-            if (response.ok) currentVersion.value = (await response.text()).trim() || 'Dev'
+            if (isTauri()) {
+                currentVersion.value = await invoke<string>('current_app_release')
+            } else {
+                const response = await fetch('/version.txt')
+                if (response.ok) currentVersion.value = (await response.text()).trim() || 'Dev'
+            }
         } catch {
-            // The desktop check also loads the version from the binary.
+            // The normal desktop check also returns the embedded version.
         }
         if (isPreRelease.value) checkPreRelease.value = true
         timer ??= setInterval(() => { void checkForUpdate() }, CHECK_INTERVAL)

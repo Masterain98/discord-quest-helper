@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "Gilt nur für prozesssimulierte Quests; CDP-Quests beenden die Präsenz sofort bei Abschluss."
   },
   "version": {
+    "restart_install_desc": "Beim Neustart zur Installation werden laufende Quests, Spielsimulationen und Leerlaufsitzungen beendet.",
     "updates": "Updates",
     "ready": "Update bereit",
     "later": "Später",

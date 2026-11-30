@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "Yalnızca işlem simülasyonu Questleri için geçerlidir; CDP Questleri tamamlanır tamamlanmaz varlıklarını keser."
   },
   "version": {
+    "restart_install_desc": "Güncellemeyi yüklemek için yeniden başlatmak etkin görevleri, oyun simülasyonlarını ve boşta oturumlarını durdurur.",
     "updates": "Güncellemeler",
     "ready": "Güncelleme hazır",
     "later": "Daha sonra",

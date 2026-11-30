@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "S'applique uniquement aux Quests simulées par processus ; les Quests CDP coupent leur présence dès qu'elles se terminent."
   },
   "version": {
+    "restart_install_desc": "Le redémarrage pour installer la mise à jour arrête les quêtes, simulations de jeu et sessions d’inactivité en cours.",
     "updates": "Mises à jour",
     "ready": "Mise à jour prête",
     "later": "Plus tard",

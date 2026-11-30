@@ -68,6 +68,9 @@ function openNotesLink(event: MouseEvent) {
           <p v-if="version.status?.metered && !version.status.ready && !version.isDownloading" class="text-muted-foreground">
             {{ t('version.metered') }}
           </p>
+          <p v-if="version.status?.ready" class="text-muted-foreground">
+            {{ t('version.restart_install_desc') }}
+          </p>
         </div>
       </div>
       <Button v-if="banner" variant="ghost" size="icon" class="size-8 shrink-0" :aria-label="t('version.later')" @click="version.dismiss()">

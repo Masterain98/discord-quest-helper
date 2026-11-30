@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "僅適用於處理程序模擬任務；CDP 任務完成後會立即結束顯示狀態。"
   },
   "version": {
+    "restart_install_desc": "重新啟動以安裝更新會停止進行中的任務、遊戲模擬和掛機。",
     "updates": "軟體更新",
     "ready": "更新已就緒",
     "later": "稍後",

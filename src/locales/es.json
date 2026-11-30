@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "Se aplica solo a misiones con juego simulado; las misiones CDP cortan su presencia en cuanto se completan."
   },
   "version": {
+    "restart_install_desc": "Al reiniciar para instalar la actualización se detendrán las misiones, las simulaciones y las sesiones de inactividad en curso.",
     "updates": "Actualizaciones",
     "ready": "Actualización lista",
     "later": "Más tarde",

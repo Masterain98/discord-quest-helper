@@ -402,6 +402,7 @@
     "keep_alive_simulate_only": "Dotyczy tylko Questów symulowanych procesowo; Questy CDP zrywają obecność od razu po ukończeniu."
   },
   "version": {
+    "restart_install_desc": "Ponowne uruchomienie w celu instalacji aktualizacji zakończy aktywne zadania, symulacje gier i sesje bezczynności.",
     "updates": "Aktualizacje",
     "ready": "Aktualizacja gotowa",
     "later": "Później",

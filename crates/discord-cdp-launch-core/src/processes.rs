@@ -407,6 +407,24 @@ fn refresh_processes(system: &mut System) {
     );
 }
 
+/// Check the identity of a previously observed process, including PID reuse.
+pub fn process_instance_has_exited(pid: u32, start_time: u64) -> bool {
+    if start_time == 0 {
+        return false;
+    }
+    let pid = sysinfo::Pid::from_u32(pid);
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing().without_tasks(),
+    );
+    system.process(pid).is_none_or(|process| {
+        let observed = process.start_time();
+        observed != 0 && observed != start_time
+    })
+}
+
 fn is_installation_running_in_system(system: &System, executable_path: &Path) -> bool {
     system.processes().values().any(|process| {
         process
@@ -722,6 +740,19 @@ const fn channel_order(channel: DiscordChannel) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn process_identity_distinguishes_the_original_instance_from_pid_reuse() {
+        let pid = sysinfo::get_current_pid().unwrap();
+        let system = sysinfo::System::new_all();
+        let started = system.process(pid).unwrap().start_time();
+        assert_ne!(started, 0);
+        assert!(!super::process_instance_has_exited(pid.as_u32(), started));
+        assert!(super::process_instance_has_exited(
+            pid.as_u32(),
+            started + 1
+        ));
+        assert!(!super::process_instance_has_exited(pid.as_u32(), 0));
+    }
     use super::*;
     use std::collections::HashMap;
     use std::sync::Mutex;

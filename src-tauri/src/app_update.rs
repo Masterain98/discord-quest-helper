@@ -344,7 +344,6 @@ fn installation() -> Option<Installation> {
         let bundle = tauri_plugin_updater::extract_path_from_executable(&path).ok()?;
         let path_text = bundle.to_str()?;
         if bundle.extension()?.to_str()? != "app"
-            || path_text.starts_with("/Volumes/")
             || path_text.contains("/AppTranslocation/")
             || !writable_parent(&bundle)
         {
@@ -439,6 +438,22 @@ fn candidate(release: &Release, kind: Kind) -> Option<(Kind, u64)> {
     (1..=MAX_PACKAGE_SIZE)
         .contains(&size)
         .then_some((kind, size))
+}
+
+#[tauri::command]
+pub(crate) async fn current_app_release(_app: AppHandle) -> Result<&'static str> {
+    #[cfg(windows)]
+    if windows::trial_startup() {
+        tauri::async_runtime::spawn_blocking(windows::acknowledge_startup)
+            .await
+            .map_err(|_| "portable_install")?
+            .map_err(|_| "portable_install")?;
+        _app.get_webview_window("main")
+            .ok_or("portable_install")?
+            .show()
+            .map_err(|_| "portable_install")?;
+    }
+    Ok(CURRENT_RELEASE.trim())
 }
 
 #[tauri::command]
@@ -670,10 +685,20 @@ pub(crate) async fn install_app_update(
         }
     };
 
+    // Reject new and queued starts once we have a verified package to apply.
+    state
+        .update_epoch
+        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let _updating = crate::Updating(&state.update_epoch);
+    let _ = app.emit("app-update-cleanup-started", ());
     let _activity = state.activity_gate.lock().await;
     tokio::time::timeout(crate::APP_EXIT_FINAL_CLEANUP_TIMEOUT, async {
-        crate::stop_quest_for_update(&state).await?;
-        crate::stop_all_game_simulations_locked(&state, &app).await?;
+        crate::stop_quest_for_update(&state, &app).await?;
+        let game_stop_app = app.clone();
+        crate::stop_all_game_simulations_locked(&state, &app, move |exe| {
+            let _ = game_stop_app.emit("app-update-game-stopped", exe);
+        })
+        .await?;
         app.state::<std::sync::Arc<crate::discord_console::ConsoleManager>>()
             .close_all()
             .await;

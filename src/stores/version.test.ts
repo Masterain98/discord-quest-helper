@@ -7,11 +7,19 @@ const mocks = vi.hoisted(() => ({
     isTauri: vi.fn(() => true),
     listen: vi.fn(),
     pauseQueueForUpdate: vi.fn(),
+    resumeActivityStartsAfterUpdate: vi.fn(),
+    acknowledgeStoppedQuest: vi.fn(),
+    acknowledgeStoppedQuestGame: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mocks.invoke, isTauri: mocks.isTauri }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: mocks.listen }))
 vi.mock('@/stores/quests', () => ({
-    useQuestsStore: () => ({ pauseQueueForUpdate: mocks.pauseQueueForUpdate }),
+    useQuestsStore: () => ({
+        pauseQueueForUpdate: mocks.pauseQueueForUpdate,
+        resumeActivityStartsAfterUpdate: mocks.resumeActivityStartsAfterUpdate,
+        acknowledgeStoppedQuest: mocks.acknowledgeStoppedQuest,
+        acknowledgeStoppedQuestGame: mocks.acknowledgeStoppedQuestGame,
+    }),
 }))
 
 function status(overrides: Record<string, unknown> = {}) {
@@ -64,14 +72,30 @@ describe('application updates', () => {
     it('keeps a verified package available after a cleanup error', async () => {
         mocks.invoke
             .mockResolvedValueOnce(status({ ready: true, auto_download: false, error: 'connection_error' }))
-            .mockRejectedValueOnce('cleanup')
+            .mockImplementationOnce(async () => {
+                mocks.listen.mock.calls.find(([event]) => event === 'app-update-cleanup-started')?.[1]()
+                mocks.listen.mock.calls.find(([event]) => event === 'app-update-quest-stopped')?.[1]({ payload: 'finished-quest' })
+                throw 'cleanup'
+            })
         const store = useVersionStore()
         await store.checkForUpdate()
         await store.install()
         expect(mocks.pauseQueueForUpdate).toHaveBeenCalledOnce()
+        expect(mocks.acknowledgeStoppedQuest).toHaveBeenCalledWith('finished-quest')
         expect(store.isInstalling).toBe(false)
         expect(store.status?.ready).toBe(true)
         expect(store.updateError).toBe('cleanup')
+    })
+
+    it('leaves the quest queue unchanged when the package fails preflight', async () => {
+        mocks.invoke
+            .mockResolvedValueOnce(status({ ready: true, auto_download: false }))
+            .mockRejectedValueOnce('signature')
+        const store = useVersionStore()
+        await store.checkForUpdate()
+        await store.install()
+        expect(mocks.pauseQueueForUpdate).not.toHaveBeenCalled()
+        expect(store.status?.ready).toBe(false)
     })
 
     it('leaves the release link available when the package needs a manual update', async () => {
@@ -81,5 +105,20 @@ describe('application updates', () => {
         expect(mocks.invoke).toHaveBeenCalledTimes(1)
         expect(store.showBanner).toBe(true)
         expect(store.releasePage).toContain('/releases/tag/0.13.0')
+    })
+
+    it('selects the RC feed using the embedded desktop version before the first check', async () => {
+        mocks.invoke
+            .mockResolvedValueOnce('0.13.0-rc2')
+            .mockResolvedValueOnce(status({ current_version: '0.13.0-rc2', auto_download: false }))
+        const store = useVersionStore()
+        try {
+            await store.initialize()
+            expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'check_app_update', {
+                prerelease: true, autoDownload: true,
+            })
+        } finally {
+            store.dispose()
+        }
     })
 })

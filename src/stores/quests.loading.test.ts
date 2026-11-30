@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   startVideoQuest: vi.fn(),
   startStreamQuest: vi.fn(),
   startPlayActivityQuest: vi.fn(),
+  startGameSimulationUsage: vi.fn().mockResolvedValue(undefined),
 }))
 
 vi.mock('@/api/tauri', () => ({
@@ -19,7 +20,6 @@ vi.mock('@/api/tauri', () => ({
   onQuestProgress: vi.fn().mockResolvedValue(() => undefined),
   onQuestComplete: vi.fn().mockResolvedValue(() => undefined),
   onQuestError: vi.fn().mockResolvedValue(() => undefined),
-  startGameSimulationUsage: vi.fn().mockResolvedValue(undefined),
 }))
 
 function deferred<T>() {
@@ -196,6 +196,23 @@ describe('per-quest startup', () => {
     { name: 'video', mock: mocks.startVideoQuest, start: (store: ReturnType<typeof useQuestsStore>) => store.startVideo('first', 60, 0) },
     { name: 'stream', mock: mocks.startStreamQuest, start: (store: ReturnType<typeof useQuestsStore>) => store.startStream('first', 'stream', 60, 0) },
   ]
+
+  it('does not restore a game quest whose start raced with update cleanup', async () => {
+    const pending = deferred<void>()
+    mocks.startCdpQuest.mockReturnValueOnce(pending.promise)
+    const store = useQuestsStore()
+    store.gameQuestMode = 'cdp'
+    const start = store.startPlay(quest('first'), 60, 0)
+
+    store.pauseQueueForUpdate()
+    store.acknowledgeUpdateCleanup()
+    store.resumeActivityStartsAfterUpdate()
+    pending.resolve()
+    await start
+
+    expect(store.activeQuestId).toBeNull()
+    expect(mocks.startGameSimulationUsage).not.toHaveBeenCalled()
+  })
 
   it.each(cases)('keeps the list visible during $name startup and clears only startup on success', async ({ name, mock, start }) => {
     const pending = deferred<void>()
