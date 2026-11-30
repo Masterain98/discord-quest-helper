@@ -305,6 +305,10 @@ export async function stopQuest(): Promise<void> {
   return await invoke('stop_quest')
 }
 
+export function isBackgroundQuestRunning(questId: string): Promise<boolean> {
+  return invoke('is_background_quest_running', { questId })
+}
+
 // [LEGACY] Direct heartbeat mode — kept for backward compatibility
 // Use startCdpQuest() instead for new code
 export async function startGameHeartbeatQuest(

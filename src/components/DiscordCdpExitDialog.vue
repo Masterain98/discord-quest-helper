@@ -15,6 +15,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { createAppExitGuard, type ExitGuardState, type RunningCdpSession } from '@/composables/appExitGuard'
+import { useVersionStore } from '@/stores/version'
 import {
   listRunningDesktopCdpSessions,
   restoreDesktopClientSession,
@@ -25,6 +26,7 @@ import {
 
 const { t } = useI18n()
 const appWindow = getCurrentWindow()
+const version = useVersionStore()
 const state = ref<ExitGuardState>({ checking: false, dialogOpen: false, closing: false })
 const hasExternalSessions = computed(() => state.value.sessions?.some(session => session.ownership !== 'managed') ?? false)
 let unlisten: UnlistenFn | undefined
@@ -49,7 +51,10 @@ const guard = createAppExitGuard({
 })
 
 onMounted(async () => {
-  unlisten = await appWindow.onCloseRequested(event => guard.requestClose(event))
+  unlisten = await appWindow.onCloseRequested(event => {
+    if (version.isInstalling) return event.preventDefault()
+    return guard.requestClose(event)
+  })
 })
 
 onUnmounted(() => unlisten?.())

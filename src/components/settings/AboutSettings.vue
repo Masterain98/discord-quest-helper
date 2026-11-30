@@ -17,6 +17,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { useVersionStore } from '@/stores/version'
+import AppUpdate from '@/components/AppUpdate.vue'
 import SettingsSectionCard from './SettingsSectionCard.vue'
 import SettingsStatusPanel from './SettingsStatusPanel.vue'
 import { Switch } from '@/components/ui/switch'
@@ -230,10 +231,30 @@ function removeBubble(id: number) {
             <Switch
               :aria-label="t('settings.check_prerelease')"
               :model-value="versionStore.checkPreRelease"
+              :disabled="versionStore.busy"
               @update:model-value="versionStore.setCheckPreRelease"
             />
           </div>
+          <div class="mt-4 flex items-center justify-between gap-3">
+            <Label class="text-sm font-medium">{{ t('version.auto_download') }}</Label>
+            <Switch
+              :aria-label="t('version.auto_download')"
+              :model-value="versionStore.autoDownload"
+              :disabled="versionStore.busy"
+              @update:model-value="versionStore.setAutoDownload"
+            />
+          </div>
+          <div class="mt-4 flex items-center justify-between gap-3" data-settings-search :data-search-label="t('version.auto_download_on_metered')">
+            <Label class="text-sm font-medium">{{ t('version.auto_download_on_metered') }}</Label>
+            <Switch
+              :aria-label="t('version.auto_download_on_metered')"
+              :model-value="versionStore.autoDownloadOnMetered"
+              :disabled="versionStore.busy || !versionStore.autoDownload"
+              @update:model-value="versionStore.setAutoDownloadOnMetered"
+            />
+          </div>
         </div>
+        <AppUpdate />
 
         <SettingsStatusPanel tone="warning" :icon="AlertTriangle">
           {{ t('settings.about_warning') }}

@@ -76,6 +76,7 @@ fn main() {
     // Re-run when the canonical version file changes (sync-version patches
     // Cargo.toml from this file before each build)
     println!("cargo:rerun-if-changed=../public/version.txt");
+    println!("cargo:rerun-if-env-changed=DQH_UPDATE_PUBLIC_KEY");
 
     tauri_build::build()
 }

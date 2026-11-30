@@ -136,6 +136,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
           Copy-Item 'target/release/discord-quest-helper.exe' "$portableDir/discord-quest-helper.exe"
           Copy-Item "src-tauri/binaries/waybridge-$env:CDP_TARGET.exe" "$portableDir/waybridge.exe"
+          Copy-Item 'scripts/windows-portable.marker' "$portableDir/portable"
           Compress-Archive -Path "$portableDir/*" -DestinationPath "build/discord-quest-helper-Windows-x64-$env:BUILD_VERSION-portable.zip" -Force
 
       - name: Stage macOS app bundle with permissions

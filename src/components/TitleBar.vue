@@ -3,6 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Minus, Square, X, Copy } from 'lucide-vue-next'
 import { useVersionStore } from '@/stores/version'
+import AppUpdate from '@/components/AppUpdate.vue'
 
 defineProps<{ brandVisible?: boolean }>()
 const appWindow = getCurrentWindow()
@@ -67,6 +68,8 @@ async function handleDragStart(e: MouseEvent) {
     <div class="app-titlebar-drag-region" @mousedown="handleDragStart" />
 
     <div class="app-titlebar-controls flex h-full">
+      <AppUpdate titlebar />
+
       <button
         type="button"
         @click="handleMinimize"

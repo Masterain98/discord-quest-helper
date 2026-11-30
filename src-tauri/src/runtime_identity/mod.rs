@@ -6,6 +6,8 @@ mod macos;
 mod model;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::is_stealth_copy_path as is_temporary_executable;
 
 #[cfg(target_os = "macos")]
 pub(crate) use macos::verify_helper_identity_for_current_app;

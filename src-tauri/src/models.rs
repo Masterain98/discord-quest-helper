@@ -112,6 +112,7 @@ pub struct QuestState {
     #[allow(dead_code)]
     pub quest_id: String,
     pub cancel_flag: tokio::sync::mpsc::Sender<()>,
+    pub(crate) cdp_cleanup: Option<crate::cdp_client::QuestCleanupSession>,
     /// Background completion task. Stop waits on this so CDP quest cleanup
     /// cannot race a newly admitted manual spoof or replacement quest.
     pub join: Option<tokio::task::JoinHandle<()>>,

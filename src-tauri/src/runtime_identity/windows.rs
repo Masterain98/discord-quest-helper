@@ -87,7 +87,7 @@ pub(crate) fn paths_eq(a: &Path, b: &Path) -> bool {
 }
 
 /// True when `exe` lives at `%TEMP%/<16 hex>/<12 hex>[.exe]`.
-fn is_stealth_copy_path(exe: &Path) -> bool {
+pub(crate) fn is_stealth_copy_path(exe: &Path) -> bool {
     #[cfg(target_os = "windows")]
     {
         match exe.extension().and_then(|ext| ext.to_str()) {
@@ -390,7 +390,9 @@ fn spawn_detached_process(exe_path: &PathBuf, args: &[String]) -> io::Result<()>
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
     const DETACHED_PROCESS: u32 = 0x00000008;
 
-    Command::new(exe_path)
+    let mut command = Command::new(exe_path);
+    crate::app_update::windows::set_launch_origin(&mut command);
+    command
         .args(args)
         .creation_flags(CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)
         .spawn()?;

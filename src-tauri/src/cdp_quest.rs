@@ -1356,11 +1356,18 @@ const JS_CLEANUP_SPOOF: &str = r#"
                     return true;
                 });
             }
-            try {
-                if (dqh.FluxDispatcher && dqh._fakeGame) {
-                    dqh.FluxDispatcher.dispatch({ type: "RUNNING_GAMES_CHANGE", removed: [dqh._fakeGame], added: [], games: remaining });
+            if (dqh._fakeGame) {
+                if (!dqh.FluxDispatcher) throw new Error("Cannot remove the simulated running game");
+                await dqh.FluxDispatcher.dispatch({ type: "RUNNING_GAMES_CHANGE", removed: [dqh._fakeGame], added: [], games: remaining });
+                if (dqh.RunningGameStore) {
+                    const games = dqh.RunningGameStore.getRunningGames();
+                    if (!Array.isArray(games) || games.some(game => game && (
+                        game === dqh._fakeGame ||
+                        (dqh._fakeGame.pid != null && game.pid === dqh._fakeGame.pid) ||
+                        (game.pid == null && String(game.id) === String(dqh._fakeGame.id))
+                    ))) throw new Error("The simulated running game is still present");
                 }
-            } catch(e) {}
+            }
 
             try {
                 delete window[name];
@@ -1885,8 +1892,29 @@ pub(crate) async fn cdp_cleanup_after_stop(port: u16, context: &str, cancelled: 
     }
 }
 
+pub(crate) async fn verify_quest_cleanup_before_update(
+    session: &cdp_client::QuestCleanupSession,
+) -> Result<()> {
+    if !session.needs_cleanup().await? {
+        return Ok(());
+    }
+    let cleanup = cdp_cleanup(session.port, CDP_CLEANUP_CANCEL_ATTEMPTS, Some(session)).await;
+    if cleanup.is_err() && matches!(session.needs_cleanup().await, Ok(false)) {
+        return Ok(());
+    }
+    cleanup
+}
+
 /// Cleanup spoofed stores via CDP and verify every Discord page target is clean.
 async fn cdp_cleanup_with_attempts(port: u16, max_attempts: u32) -> Result<()> {
+    cdp_cleanup(port, max_attempts, None).await
+}
+
+async fn cdp_cleanup(
+    port: u16,
+    max_attempts: u32,
+    session: Option<&cdp_client::QuestCleanupSession>,
+) -> Result<()> {
     use crate::logger::{log, LogCategory, LogLevel};
 
     let max_attempts = max_attempts.max(1);
@@ -1896,7 +1924,8 @@ async fn cdp_cleanup_with_attempts(port: u16, max_attempts: u32) -> Result<()> {
     for attempt in 1..=max_attempts {
         let mut cleanup_success_count = 0usize;
 
-        match cdp_client::execute_js_via_all_discord_targets(port, &cleanup_js, true, 15).await {
+        match cdp_client::execute_js_via_discord_targets(port, &cleanup_js, true, 15, session).await
+        {
             Ok(results) => {
                 let mut error_count = 0usize;
 
@@ -1960,11 +1989,12 @@ async fn cdp_cleanup_with_attempts(port: u16, max_attempts: u32) -> Result<()> {
             }
         }
 
-        match cdp_client::execute_js_via_all_discord_targets(
+        match cdp_client::execute_js_via_discord_targets(
             port,
             &verify_js,
             false,
             CDP_CLEANUP_VERIFY_TIMEOUT_SECS,
+            session,
         )
         .await
         {
