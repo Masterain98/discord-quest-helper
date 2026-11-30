@@ -137,6 +137,12 @@ pub(crate) fn trial_startup() -> bool {
     TRIAL.get().is_some()
 }
 
+pub(super) fn trial_committed() -> bool {
+    TRIAL
+        .get()
+        .is_some_and(|stage| regular_file(&stage.join("committed")))
+}
+
 pub(super) fn acknowledge_startup() -> io::Result<()> {
     let Some(stage) = TRIAL.get() else {
         return Ok(());
@@ -146,11 +152,29 @@ pub(super) fn acknowledge_startup() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("missing trial directory"))?;
     File::create_new(stage.join("ready"))?.sync_all()?;
     wait_for_trial_commit(stage)?;
-    let lock = open_lock(work)?;
-    lock.lock_shared()?;
-    File::create_new(stage.join("accepted"))?;
+    let lock = accept_committed_trial(work, stage)?;
     let _ = PORTABLE_LOCK.set(lock);
     Ok(())
+}
+
+fn accept_committed_trial(work: &Path, stage: &Path) -> io::Result<File> {
+    let lock = open_lock(work)?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        match lock.try_lock_shared() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(io::Error::other(error)),
+        }
+    }
+    // This marker only authorizes removal of transaction files. A failure
+    // leaves those files on disk and the committed app can still open.
+    if let Err(error) = File::create_new(stage.join("accepted")) {
+        eprintln!("Could not mark portable update files for cleanup: {error}");
+    }
+    Ok(lock)
 }
 
 fn wait_for_trial_commit(stage: &Path) -> io::Result<()> {
@@ -748,9 +772,30 @@ fn show_recovery_error() {
     }
 }
 
+pub(super) fn show_committed_startup_error() {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND,
+    };
+    unsafe {
+        MessageBoxW(None, w!("The update was installed, but the app could not open its window. Reopen Discord Quest Helper from its usual location."),
+            w!("Discord Quest Helper"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn committed_trial_can_open_when_the_housekeeping_marker_cannot_be_written() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = open_work_directory(&temp.path().join(MAIN)).unwrap();
+        let stage = root.join("job-marker");
+        fs::create_dir(&stage).unwrap();
+        fs::create_dir(stage.join("accepted")).unwrap();
+        let _shared = accept_committed_trial(&root, &stage).unwrap();
+        assert!(open_lock(&root).unwrap().try_lock().is_err());
+    }
 
     #[test]
     fn metered_flags_allow_an_unknown_or_unrestricted_connection() {

@@ -197,7 +197,9 @@ export const useVersionStore = defineStore('version', () => {
         } catch {
             // The normal desktop check also returns the embedded version.
         }
-        if (isPreRelease.value) checkPreRelease.value = true
+        if (isPreRelease.value && localStorage.getItem('checkPreRelease') === null) {
+            checkPreRelease.value = true
+        }
         timer ??= setInterval(() => { void checkForUpdate() }, CHECK_INTERVAL)
         await checkForUpdate()
     }

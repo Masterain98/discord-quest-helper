@@ -90,6 +90,7 @@ struct AppState {
     authentication_generation: AuthenticationGeneration,
     authenticated_user: Mutex<Option<DiscordUser>>,
     quest_state: Mutex<Option<QuestState>>,
+    pending_update_cdp_cleanup: Mutex<Vec<cdp_client::QuestCleanupSession>>,
     manual_cdp_game: tokio::sync::Mutex<ManualCdpGameSessionState>,
     game_idle: std::sync::Arc<game_idle::GameIdleManager>,
     simulation_history: std::sync::Arc<simulation_history::SimulationHistory>,
@@ -1315,18 +1316,41 @@ async fn stop_quest_for_update(
     state: &State<'_, AppState>,
     app: &tauri::AppHandle,
 ) -> Result<(), String> {
+    let session = state
+        .quest_state
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|quest| quest.cdp_cleanup.clone());
+    if let Some(session) = session {
+        let mut pending = state.pending_update_cdp_cleanup.lock().unwrap();
+        if !pending.contains(&session) {
+            pending.push(session);
+        }
+    }
+
     let quest = cancel_and_join_quest(&state.quest_state).await?;
     if let Some(stopped) = &quest {
         let _ = app.emit("app-update-quest-stopped", &stopped.quest_id);
     }
-    if let Some(session) = quest.as_ref().and_then(|quest| quest.cdp_cleanup.clone()) {
-        *state.quest_state.lock().unwrap() = quest;
+    verify_pending_update_cdp_cleanup(&state.pending_update_cdp_cleanup).await
+}
+
+async fn verify_pending_update_cdp_cleanup(
+    pending: &Mutex<Vec<cdp_client::QuestCleanupSession>>,
+) -> Result<(), String> {
+    loop {
+        // The activity gate serializes this operation. Keep each session in
+        // the list until verified, including if the update times out.
+        let session = pending.lock().unwrap().last().cloned();
+        let Some(session) = session else {
+            return Ok(());
+        };
         cdp_quest::verify_quest_cleanup_before_update(&session)
             .await
             .map_err(|error| format!("Quest cleanup: {error}"))?;
-        *state.quest_state.lock().unwrap() = None;
+        pending.lock().unwrap().pop();
     }
-    Ok(())
 }
 
 async fn await_quest_task(join: tokio::task::JoinHandle<()>) {
@@ -2355,6 +2379,7 @@ pub fn run() {
             authentication_generation: AuthenticationGeneration::default(),
             authenticated_user: Mutex::new(None),
             quest_state: Mutex::new(None),
+            pending_update_cdp_cleanup: Mutex::new(Vec::new()),
             manual_cdp_game: tokio::sync::Mutex::new(ManualCdpGameSessionState::default()),
             game_idle: std::sync::Arc::new(game_idle::GameIdleManager::default()),
             simulation_history: std::sync::Arc::new(

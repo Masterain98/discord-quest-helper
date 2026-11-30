@@ -409,7 +409,7 @@ fn refresh_processes(system: &mut System) {
 
 /// Check the identity of a previously observed process, including PID reuse.
 pub fn process_instance_has_exited(pid: u32, start_time: u64) -> bool {
-    if start_time == 0 {
+    if pid == 0 || start_time == 0 {
         return false;
     }
     let pid = sysinfo::Pid::from_u32(pid);
@@ -419,10 +419,49 @@ pub fn process_instance_has_exited(pid: u32, start_time: u64) -> bool {
         true,
         ProcessRefreshKind::nothing().without_tasks(),
     );
-    system.process(pid).is_none_or(|process| {
+    if let Some(process) = system.process(pid) {
         let observed = process.start_time();
-        observed != 0 && observed != start_time
-    })
+        if observed != 0 {
+            return observed != start_time;
+        }
+    }
+    os_confirms_process_exit(pid.as_u32())
+}
+
+#[cfg(unix)]
+fn os_confirms_process_exit(pid: u32) -> bool {
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    // Signal zero only checks existence. Permission errors are inconclusive.
+    nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None) == Err(nix::errno::Errno::ESRCH)
+}
+
+#[cfg(windows)]
+fn os_confirms_process_exit(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    };
+
+    // Asking only for SYNCHRONIZE avoids requiring permission to query details.
+    // An access denial or a failed wait cannot establish exit.
+    unsafe {
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if process.is_null() {
+            return GetLastError() == ERROR_INVALID_PARAMETER;
+        }
+        let exited = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+        CloseHandle(process);
+        exited
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn os_confirms_process_exit(_pid: u32) -> bool {
+    false
 }
 
 fn is_installation_running_in_system(system: &System, executable_path: &Path) -> bool {
@@ -740,6 +779,24 @@ const fn channel_order(channel: DiscordChannel) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn native_process_check_distinguishes_a_live_pid_from_a_reaped_child() {
+        assert!(!super::os_confirms_process_exit(std::process::id()));
+        #[cfg(windows)]
+        let mut command = {
+            let mut command = std::process::Command::new("cmd.exe");
+            command.args(["/C", "exit", "0"]);
+            command
+        };
+        #[cfg(unix)]
+        let mut command = std::process::Command::new("true");
+        let mut child = command.spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        drop(child);
+        assert!(super::os_confirms_process_exit(pid));
+    }
     #[test]
     fn process_identity_distinguishes_the_original_instance_from_pid_reuse() {
         let pid = sysinfo::get_current_pid().unwrap();

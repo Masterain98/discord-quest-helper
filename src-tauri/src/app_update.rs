@@ -444,14 +444,23 @@ fn candidate(release: &Release, kind: Kind) -> Option<(Kind, u64)> {
 pub(crate) async fn current_app_release(_app: AppHandle) -> Result<&'static str> {
     #[cfg(windows)]
     if windows::trial_startup() {
-        tauri::async_runtime::spawn_blocking(windows::acknowledge_startup)
-            .await
-            .map_err(|_| "portable_install")?
-            .map_err(|_| "portable_install")?;
-        _app.get_webview_window("main")
-            .ok_or("portable_install")?
-            .show()
-            .map_err(|_| "portable_install")?;
+        let opened = async {
+            tauri::async_runtime::spawn_blocking(windows::acknowledge_startup)
+                .await
+                .map_err(|_| "portable_install")?
+                .map_err(|_| "portable_install")?;
+            _app.get_webview_window("main")
+                .ok_or("portable_install")?
+                .show()
+                .map_err(|_| "portable_install")
+        }
+        .await;
+        if opened.is_err() && windows::trial_committed() {
+            let _ =
+                tauri::async_runtime::spawn_blocking(windows::show_committed_startup_error).await;
+            _app.exit(1);
+        }
+        opened?;
     }
     Ok(CURRENT_RELEASE.trim())
 }

@@ -121,4 +121,20 @@ describe('application updates', () => {
             store.dispose()
         }
     })
+
+    it('respects a saved stable-only preference on an RC build', async () => {
+        vi.mocked(localStorage.getItem).mockImplementation(key => key === 'checkPreRelease' ? 'false' : null)
+        mocks.invoke
+            .mockResolvedValueOnce('0.13.0-rc2')
+            .mockResolvedValueOnce(status({ current_version: '0.13.0-rc2', auto_download: false }))
+        const store = useVersionStore()
+        try {
+            await store.initialize()
+            expect(mocks.invoke).toHaveBeenNthCalledWith(2, 'check_app_update', {
+                prerelease: false, autoDownload: true,
+            })
+        } finally {
+            store.dispose()
+        }
+    })
 })

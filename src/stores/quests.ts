@@ -1704,7 +1704,7 @@ export const useQuestsStore = defineStore('quests', () => {
   }
 
   async function processQueue() {
-    if (stopping.value || lockedQueueQuestId.value) return
+    if (stopping.value || lockedQueueQuestId.value || updateFinished) return
     cancelQueueAdvance()
     if (questQueue.value.length === 0) {
       notifications.drained()

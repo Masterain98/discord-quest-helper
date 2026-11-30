@@ -29,7 +29,7 @@ struct AutomationEndpointIdentity {
     user_agent: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct QuestCleanupSession {
     pub(crate) port: u16,
     endpoint: AutomationEndpointIdentity,
@@ -1832,9 +1832,20 @@ mod tests {
             },
             owners: Vec::new(),
         };
-        assert!(session.needs_cleanup().await.is_err());
-        session.owners.push((u32::MAX, 1));
-        assert!(!session.needs_cleanup().await.unwrap());
+        let pending = std::sync::Mutex::new(vec![session.clone()]);
+        assert!(crate::verify_pending_update_cdp_cleanup(&pending)
+            .await
+            .is_err());
+        assert_eq!(pending.lock().unwrap().len(), 1);
+
+        session.owners.push((i32::MAX as u32, 1));
+        pending.lock().unwrap().push(session);
+        assert!(crate::verify_pending_update_cdp_cleanup(&pending)
+            .await
+            .is_err());
+        let pending = pending.lock().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].owners.is_empty());
     }
 
     #[tokio::test]
