@@ -1,12 +1,17 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{io, time::Duration};
+use std::{future::Future, io, time::Duration};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub(crate) const RETRY_MESSAGE: &str =
     "Discord activity is unavailable. Open Discord and try starting again.";
 pub(crate) const UNAVAILABLE: &str = "discord_rpc_unavailable";
-const DEADLINE: Duration = Duration::from_secs(8);
+const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(8);
+const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 const HANDSHAKE: u32 = 0;
 const FRAME: u32 = 1;
 const CLOSE: u32 = 2;
@@ -91,22 +96,19 @@ pub(crate) async fn publish(
     cancellation: &mut tokio::sync::watch::Receiver<u64>,
     on_disconnect: impl FnOnce() + Send + 'static,
 ) -> Result<Option<Client>, String> {
-    let start = async {
+    let mut stream = match retry_start(cancellation, || async {
         let mut stream = open_stream().await?;
         publish_activity(&mut stream, activity).await?;
-        Ok::<_, io::Error>(stream)
-    };
-    let mut stream = tokio::select! {
-        biased;
-        _ = cancellation.changed() => return Ok(None),
-        result = tokio::time::timeout(DEADLINE, start) => match result {
-            Ok(Ok(stream)) => stream,
-            Ok(Err(error)) => {
-                eprintln!("Discord RPC: {error}");
-                return Err(UNAVAILABLE.into());
-            }
-            Err(_) => return Err(UNAVAILABLE.into()),
-        },
+        Ok(stream)
+    })
+    .await
+    {
+        Ok(Some(stream)) => stream,
+        Ok(None) => return Ok(None),
+        Err(error) => {
+            eprintln!("Discord RPC: {error}");
+            return Err(UNAVAILABLE.into());
+        }
     };
     Ok(Some(Client(tokio::spawn(async move {
         // Keep the connection open for the activity. Answer pings until
@@ -114,6 +116,40 @@ pub(crate) async fn publish(
         while next_message(&mut stream).await.is_ok() {}
         on_disconnect();
     }))))
+}
+
+async fn retry_start<T, F>(
+    cancellation: &mut tokio::sync::watch::Receiver<u64>,
+    mut attempt: impl FnMut() -> F,
+) -> io::Result<Option<T>>
+where
+    F: Future<Output = io::Result<T>>,
+{
+    let connect = async {
+        let mut delays = RETRY_DELAYS.into_iter();
+        loop {
+            let error = match tokio::time::timeout(ATTEMPT_TIMEOUT, attempt()).await {
+                Ok(Ok(value)) => return Ok(Some(value)),
+                Ok(Err(error)) => error,
+                Err(_) => io::ErrorKind::TimedOut.into(),
+            };
+            if matches!(
+                error.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData
+            ) {
+                return Err(error);
+            }
+            let Some(delay) = delays.next() else {
+                return Err(error);
+            };
+            tokio::time::sleep(delay).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = cancellation.changed() => Ok(None),
+        result = connect => result,
+    }
 }
 
 async fn publish_activity(
@@ -159,7 +195,8 @@ async fn next_message(stream: &mut (impl AsyncRead + AsyncWrite + Unpin)) -> io:
         let opcode = stream.read_u32_le().await?;
         let length = stream.read_u32_le().await? as usize;
         if length > 64 * 1024 {
-            return Err(io::Error::other(
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
                 "Discord IPC frame exceeded its size limit",
             ));
         }
@@ -169,7 +206,10 @@ async fn next_message(stream: &mut (impl AsyncRead + AsyncWrite + Unpin)) -> io:
             FRAME => {
                 let message: Value = serde_json::from_slice(&bytes)?;
                 if message["evt"] == "ERROR" {
-                    return Err(io::Error::other("Discord rejected the activity request"));
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "Discord rejected the activity request",
+                    ));
                 }
                 return Ok(message);
             }
@@ -294,5 +334,49 @@ mod tests {
         drop(desktop);
         let result = publish_activity(&mut client, &activity).await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn transient_start_failures_get_three_retries_with_exponential_backoff() {
+        use tokio::time::Instant;
+        for succeeds_on_fourth in [false, true] {
+            let (_keep_open, mut cancellation) = tokio::sync::watch::channel(0);
+            let start = Instant::now();
+            let mut attempts = Vec::new();
+            let started = retry_start(&mut cancellation, || {
+                attempts.push(start.elapsed().as_secs());
+                std::future::ready(if succeeds_on_fourth && attempts.len() == 4 {
+                    Ok(())
+                } else {
+                    Err(io::ErrorKind::NotFound.into())
+                })
+            })
+            .await;
+            assert_eq!(attempts, [0, 1, 3, 7]);
+            if succeeds_on_fourth {
+                assert_eq!(started.unwrap(), Some(()));
+            } else {
+                assert_eq!(started.unwrap_err().kind(), io::ErrorKind::NotFound);
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_during_backoff_prevents_another_attempt() {
+        let (cancel, mut cancellation) = tokio::sync::watch::channel(0);
+        let mut attempts = 0;
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            cancel.send(1).unwrap();
+        };
+        let (result, ()) = tokio::join!(
+            retry_start(&mut cancellation, || {
+                attempts += 1;
+                std::future::ready(Err::<(), _>(io::ErrorKind::NotFound.into()))
+            }),
+            stop
+        );
+        assert_eq!(result.unwrap(), None);
+        assert_eq!(attempts, 1);
     }
 }

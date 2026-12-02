@@ -1,4 +1,6 @@
-## What's New in 0.12.2
+## What's New in 0.12.2-rc1
+
+This release candidate is available for real-world testing before 0.12.2.
 
 ### Signed updates in the app
 
@@ -16,7 +18,7 @@
 ### Reliability and maintenance
 
 8. Improved recovery after system proxy changes. The app refreshes its connections when the route changes and can keep using the last known route if system proxy detection temporarily fails.
-9. Improved cleanup of Discord quest activity and game simulations before an update. The app pauses the quest queue while preparing to install, and Discord RPC connection or activity requests can be cancelled or time out.
+9. Improved cleanup of Discord quest activity and game simulations before an update. The app pauses the quest queue while preparing to install. On startup, Discord RPC can retry a temporary connection failure up to three times, waiting 1, 2, and 4 seconds between attempts. A lost connection during an active session still requires a manual restart.
 10. Updated release packaging for in-app updates and added signature verification before publishing signed releases.
 11. Bumped the default Discord client build number to `683143`.
 12. Updated Vue to `3.5.46`, vue-i18n to `11.4.24`, Tauri API to `2.12.5`, Tauri CLI to `2.12.6`, Vite to `7.3.8`, and PostCSS to `8.5.34`, along with build, test, and other supporting dependencies.
