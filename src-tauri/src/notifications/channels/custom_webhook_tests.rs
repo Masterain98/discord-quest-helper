@@ -392,12 +392,13 @@ async fn local_receiver_checks_real_post_status_empty_body_auth_and_no_redirects
 #[tokio::test]
 async fn timeout_does_not_retry_or_expose_endpoint() {
     let (endpoint, capture) = receiver(200, true).await;
-    let adapter = CustomWebhookChannel::new(http::Client::default());
+    let adapter = CustomWebhookChannel::new(http::Client::direct());
     let request = adapter
         .request(
             &resolved(&[("endpoint", &endpoint)]),
             &message::render(&event(EventKind::QuestCompleted), false),
         )
+        .await
         .unwrap()
         .timeout(Duration::from_millis(100));
     let error = http::submit(request).await.err().unwrap();

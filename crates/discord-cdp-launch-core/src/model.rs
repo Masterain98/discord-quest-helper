@@ -433,6 +433,7 @@ pub struct CdpDiagnosticProcess {
     pub has_remote_debugging_port_arg: bool,
     pub remote_debugging_port: Option<u16>,
     pub start_time: Option<u64>,
+    pub process_start_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

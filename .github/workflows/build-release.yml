@@ -68,7 +68,7 @@ jobs:
       matrix:
         include:
           - platform: 'windows-latest'
-            args: ''
+            args: '--bundles msi'
             x-target: 'win32-x64'
             cdp_target: 'x86_64-pc-windows-msvc'
             runner-ext: '.exe'
@@ -226,6 +226,7 @@ jobs:
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DQH_UPDATE_PUBLIC_KEY: ${{ vars.DQH_UPDATE_PUBLIC_KEY }}
         with:
           args: ${{ matrix.args }} -- --locked
 
@@ -243,6 +244,8 @@ jobs:
             --platform macos \
             --artifact "$app" \
             --output target/aarch64-apple-darwin/release/bundle/identity-manifest.json
+          COPYFILE_DISABLE=1 tar -czf target/aarch64-apple-darwin/release/bundle/macos/update.app.tar.gz \
+            -C "$(dirname "$app")" "$(basename "$app")"
 
       - name: Audit Linux release packages
         if: matrix.platform == 'ubuntu-22.04'
@@ -285,6 +288,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
           Copy-Item 'target/release/discord-quest-helper.exe' "$portableDir/discord-quest-helper.exe"
           Copy-Item "src-tauri/binaries/waybridge-$env:CDP_TARGET.exe" "$portableDir/waybridge.exe"
+          Copy-Item 'scripts/windows-portable.marker' "$portableDir/portable"
       
       # Upload Windows artifact (portable)
       # Runner binary is embedded in the main executable via include_bytes!
@@ -400,6 +404,7 @@ jobs:
             echo "::error::No macOS dmg/ or macos/ output in tauri-macos-arm64-release"
             exit 1
           fi
+          cp macos/update.app.tar.gz "../build/discord-quest-helper-MacOS-arm64-$version.app.tar.gz"
           cd ..
 
           # Copy Linux AppImage + DEB (paths are flattened by upload-artifact)
@@ -421,6 +426,42 @@ jobs:
           echo "macos_build_release=discord-quest-helper-MacOS-arm64-$version" >> $GITHUB_ENV
           echo "linux_build_release=discord-quest-helper-Linux-x86_64-$version" >> $GITHUB_ENV
 
+      - uses: pnpm/action-setup@v6
+        if: vars.DQH_UPDATE_PUBLIC_KEY != ''
+        with:
+          run_install: false
+
+      - uses: actions/setup-node@v6
+        if: vars.DQH_UPDATE_PUBLIC_KEY != ''
+        with:
+          node-version: lts/*
+          cache: pnpm
+
+      - name: Install signing CLI
+        if: vars.DQH_UPDATE_PUBLIC_KEY != ''
+        run: pnpm install --frozen-lockfile
+
+      - name: Sign final update assets
+        if: vars.DQH_UPDATE_PUBLIC_KEY != ''
+        env:
+          DQH_UPDATE_PUBLIC_KEY: ${{ vars.DQH_UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${TAURI_SIGNING_PRIVATE_KEY:?Configure the release signing key}"
+          assets=(
+            "build/${win_portable}.zip"
+            "build/${win_msi}.msi"
+            "build/${macos_build_release}.app.tar.gz"
+            "build/${linux_build_release}.AppImage"
+          )
+          for asset in "${assets[@]}"; do
+            test -s "$asset"
+            pnpm exec tauri signer sign --app-version "$version" "$asset"
+          done
+          node scripts/verify-update-signatures.mjs "$version" "${assets[@]}"
+
       - name: Create and Upload Release
         id: create_release
         uses: softprops/action-gh-release@v3
@@ -433,16 +474,28 @@ jobs:
             ./build/${{ env.win_msi }}.msi
             ./build/${{ env.macos_build_release }}.dmg
             ./build/${{ env.macos_build_release }}.zip
+            ./build/${{ env.macos_build_release }}.app.tar.gz
             ./build/${{ env.linux_build_release }}.AppImage
             ./build/${{ env.linux_build_release }}.deb
+            ./build/*.sig
           prerelease: ${{ env.PRERELEASE }}
           draft: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish Release
-        run: gh release edit "${{ env.version }}" --draft=false
+        run: |
+          set -euo pipefail
+          if [[ -n "$DQH_UPDATE_PUBLIC_KEY" ]]; then
+            uploaded="$(gh release view "$version" --json assets --jq '.assets[].name')"
+            for asset in "$win_portable.zip" "$win_msi.msi" "$macos_build_release.app.tar.gz" "$linux_build_release.AppImage"; do
+              grep -Fxq "$asset" <<< "$uploaded"
+              grep -Fxq "$asset.sig" <<< "$uploaded"
+            done
+          fi
+          gh release edit "$version" --draft=false
         env:
+          DQH_UPDATE_PUBLIC_KEY: ${{ vars.DQH_UPDATE_PUBLIC_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
 

@@ -262,13 +262,19 @@ impl GameIdleStatus {
 
 #[derive(Debug, Clone)]
 enum RunningSimulation {
-    Process { executable_name: String },
-    Cdp { port: u16 },
+    Process {
+        executable_name: String,
+        connection_lost: Option<tokio::sync::watch::Receiver<bool>>,
+    },
+    Cdp {
+        port: u16,
+    },
 }
 
 struct StartSimulationError {
     message: String,
     running: Option<RunningSimulation>,
+    requires_user_retry: bool,
 }
 
 impl From<String> for StartSimulationError {
@@ -276,6 +282,7 @@ impl From<String> for StartSimulationError {
         Self {
             message,
             running: None,
+            requires_user_retry: false,
         }
     }
 }
@@ -628,6 +635,19 @@ async fn wait_cancellable(
     }
 }
 
+async fn wait_for_rpc_loss(running: Option<&RunningSimulation>) {
+    if let Some(RunningSimulation::Process {
+        connection_lost: Some(connection_lost),
+        ..
+    }) = running
+    {
+        if connection_lost.clone().wait_for(|lost| *lost).await.is_ok() {
+            return;
+        }
+    }
+    std::future::pending::<()>().await;
+}
+
 /// Runs at most two start attempts with a 2s backoff. An error carrying
 /// `running` means the rollback inside `start_simulation` also failed and the
 /// caller must keep ownership of the orphaned process for the Stop path.
@@ -641,7 +661,7 @@ async fn start_simulation_with_retry(
         Ok(value) => return Ok(value),
         Err(error) => error,
     };
-    if first.running.is_some() {
+    if first.running.is_some() || first.requires_user_retry {
         return Err(first);
     }
     tokio::select! {
@@ -714,6 +734,13 @@ async fn run_session(
                     // The attempted rollback failed. Retain ownership for
                     // the normal Stop retry instead of launching it again.
                     shared.lock().await.running = Some(orphaned);
+                    set_error(&shared, &app, error.message).await;
+                    return;
+                }
+                if error.requires_user_retry {
+                    if *cancel.borrow() {
+                        break;
+                    }
                     set_error(&shared, &app, error.message).await;
                     return;
                 }
@@ -821,13 +848,17 @@ async fn run_session(
         let mut running = Some(running);
         let mut crash_window = Duration::ZERO;
         let mut cancelled = false;
+        let mut rpc_lost = false;
         let play_duration_secs = u64::from(play_minutes) * 60;
         let mut remaining_secs = play_duration_secs;
         if let Some((crash_at, reopen_after)) =
             crash_plan(&config.crash_simulation, play_duration_secs)
         {
-            cancelled = wait_cancellable(Duration::from_secs(crash_at), &mut cancel).await;
-            if !cancelled {
+            tokio::select! {
+                _ = wait_for_rpc_loss(running.as_ref()) => rpc_lost = true,
+                stopped = wait_cancellable(Duration::from_secs(crash_at), &mut cancel) => cancelled = stopped,
+            }
+            if !cancelled && !rpc_lost {
                 let frozen_ends_at;
                 if let Some(current) = running.take() {
                     if let Err(error) = stop_simulation(&current, &app).await {
@@ -909,8 +940,11 @@ async fn run_session(
                 }
             }
         }
-        if !cancelled {
-            cancelled = wait_cancellable(Duration::from_secs(remaining_secs), &mut cancel).await;
+        if !cancelled && !rpc_lost {
+            tokio::select! {
+                _ = wait_for_rpc_loss(running.as_ref()) => rpc_lost = true,
+                stopped = wait_cancellable(Duration::from_secs(remaining_secs), &mut cancel) => cancelled = stopped,
+            }
         }
 
         if let Some(current) = running.as_ref() {
@@ -941,6 +975,10 @@ async fn run_session(
         // user-visible gain.
         if let Err(error) = history.finish(&history_path, Some(&app)).await {
             set_error(&shared, &app, error).await;
+            return;
+        }
+        if rpc_lost {
+            set_error(&shared, &app, crate::rpc::RETRY_MESSAGE.into()).await;
             return;
         }
         if cancelled || *cancel.borrow() {
@@ -975,7 +1013,7 @@ async fn run_session(
 async fn start_simulation(
     game: &GameIdleItem,
     config: &GameIdleConfig,
-    _app: &tauri::AppHandle,
+    app: &tauri::AppHandle,
 ) -> Result<RunningSimulation, StartSimulationError> {
     match config.mode {
         GameIdleMode::Process => {
@@ -1008,23 +1046,43 @@ async fn start_simulation(
                 "large_image_text": game.name,
                 "start_timestamp": chrono::Utc::now().timestamp_millis(),
             });
-            if let Err(error) = crate::replace_discord_rpc(activity.to_string()).await {
-                let executable = executable_name.clone();
-                let cleanup = tauri::async_runtime::spawn_blocking(move || {
-                    crate::game_simulator::stop_simulated_game(&executable)
-                })
-                .await
-                .map_err(|join_error| join_error.to_string())
-                .and_then(|result| result.map_err(|stop_error| stop_error.to_string()));
-                return match cleanup {
-                    Ok(()) => Err(error.into()),
-                    Err(cleanup_error) => Err(StartSimulationError {
-                        message: format!("{error}. Process cleanup also failed: {cleanup_error}"),
-                        running: Some(RunningSimulation::Process { executable_name }),
+            let error = match crate::replace_discord_rpc(&activity.to_string(), app).await {
+                Ok(connection_lost) => {
+                    return Ok(RunningSimulation::Process {
+                        executable_name,
+                        connection_lost: Some(connection_lost),
+                    })
+                }
+                Err(error) => error,
+            };
+            let requires_user_retry = error == crate::rpc::UNAVAILABLE;
+            let message = if requires_user_retry {
+                crate::rpc::RETRY_MESSAGE.into()
+            } else {
+                error
+            };
+            let executable = executable_name.clone();
+            let cleanup = tauri::async_runtime::spawn_blocking(move || {
+                crate::game_simulator::stop_simulated_game(&executable)
+            })
+            .await
+            .map_err(|join_error| join_error.to_string())
+            .and_then(|result| result.map_err(|stop_error| stop_error.to_string()));
+            match cleanup {
+                Ok(()) => Err(StartSimulationError {
+                    message,
+                    running: None,
+                    requires_user_retry,
+                }),
+                Err(cleanup_error) => Err(StartSimulationError {
+                    message: format!("{message}. Process cleanup also failed: {cleanup_error}"),
+                    running: Some(RunningSimulation::Process {
+                        executable_name,
+                        connection_lost: None,
                     }),
-                };
+                    requires_user_retry,
+                }),
             }
-            Ok(RunningSimulation::Process { executable_name })
         }
         GameIdleMode::Cdp => {
             crate::cdp_client::with_pinned_discord_session(
@@ -1044,7 +1102,9 @@ async fn stop_simulation(
     _app: &tauri::AppHandle,
 ) -> Result<(), String> {
     match running {
-        RunningSimulation::Process { executable_name } => {
+        RunningSimulation::Process {
+            executable_name, ..
+        } => {
             let rpc_error = crate::clear_discord_rpc().await.err();
             let executable_name = executable_name.clone();
             let process_error = tauri::async_runtime::spawn_blocking(move || {
@@ -1342,8 +1402,10 @@ mod tests {
         let mut shared = manual_queue(1);
         let error = StartSimulationError {
             message: "RPC connection failed; process cleanup also failed".into(),
+            requires_user_retry: false,
             running: Some(RunningSimulation::Process {
                 executable_name: "orphaned.exe".into(),
+                connection_lost: None,
             }),
         };
 
@@ -1355,7 +1417,7 @@ mod tests {
         );
         assert!(matches!(
             shared.running.as_ref(),
-            Some(RunningSimulation::Process { executable_name }) if executable_name == "orphaned.exe"
+            Some(RunningSimulation::Process { executable_name, .. }) if executable_name == "orphaned.exe"
         ));
     }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { networkMediaUrl } from '@/utils/networkMedia'
 import { computed, nextTick, onMounted, ref, watch, onUnmounted } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 import { useQuestsStore } from '@/stores/quests'
@@ -560,7 +561,7 @@ const progressBarStyle = computed(() => {
     >
       <video
         v-if="trackedQuest && displayedRewardAsset && displayedRewardIsVideo"
-        :src="displayedRewardAsset"
+        :src="networkMediaUrl(displayedRewardAsset)"
         class="rail-task-progress-image"
         aria-hidden="true"
         autoplay
@@ -571,7 +572,7 @@ const progressBarStyle = computed(() => {
       />
       <img
         v-else-if="trackedQuest && displayedRewardAsset"
-        :src="displayedRewardAsset"
+        :src="networkMediaUrl(displayedRewardAsset)"
         alt=""
         class="rail-task-progress-image"
         aria-hidden="true"
@@ -764,7 +765,7 @@ const progressBarStyle = computed(() => {
           <span class="break-words">{{ questsStore.error }}</span>
         </div>
         <Button
-          v-if="questsStore.queuePauseReason === 'refresh_failed' && questsStore.questQueue.length > 0"
+          v-if="!questsStore.activeQuestId && (questsStore.queuePauseReason === 'refresh_failed' || questsStore.queuePauseReason === 'discord_rpc_unavailable') && questsStore.questQueue.length > 0"
           class="mt-3 w-full"
           :disabled="questsStore.queueEditingDisabled || gameIdleStore.isActive"
           @click="questsStore.startQueue()"

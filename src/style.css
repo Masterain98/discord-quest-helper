@@ -473,7 +473,7 @@ html.theme-view-transition::view-transition-new(root) {
   flex: 1;
   min-height: 0;
   gap: var(--app-layout-gap);
-  padding: 8px 12px 12px 0;
+  padding: 0 12px 12px 0;
 }
 .app-icon-rail {
   display: flex;
@@ -562,7 +562,7 @@ html.theme-view-transition::view-transition-new(root) {
 .app-settings-drawer {
   position: fixed;
   z-index: 61;
-  top: 56px;
+  top: 48px;
   bottom: 12px;
   left: calc(var(--app-rail-width) + 12px);
   width: 208px;

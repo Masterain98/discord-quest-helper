@@ -29,8 +29,7 @@
 
 > [!WARNING]
 > **This tool is for educational purposes only.** Using this tool may violate Discord's Terms of Service. The authors are not responsible for any consequences resulting from the use of this software. Use at your own risk.
->
-> **🛡️ Security & Anti-Fraud Audit:** See [`SECURITY_AUDIT_AND_REVERSE_ANALYSIS.md`](./SECURITY_AUDIT_AND_REVERSE_ANALYSIS.md) for the full binary reverse-engineering analysis of `discord_utils.node` (`sub_a3990` -> `sub_a4120` -> `sub_1350`), why unpatched dummy PE binaries and `executableFingerprint: undefined` trigger `Quest Activity Notice`, and how this build synthesizes valid 196-character `executableFingerprint` payloads.
+
 
 ### Download & Run
 
@@ -64,9 +63,6 @@ chmod +x discord-quest-helper-Linux-x86_64-<version>.AppImage
 ```
 
 If an older AppImage becomes blank after login and logs `GStreamer element autoaudiosink not found`, see [Linux AppImage troubleshooting](docs/linux-appimage-compatibility.md). Rebuilt packages include the media plugins used by animated reward previews.
-
-> [!NOTE]
-> Release binaries are built and published by GitHub Actions from the repository source. Linux release packages target x86_64; macOS releases currently target Apple Silicon.
 
 ### Sign in
 
@@ -111,31 +107,30 @@ If an older AppImage becomes blank after login and logs `GStreamer element autoa
 
 ```text
 Discord Quest Helper
-├─ Vue 3 + Vite frontend
-│  ├─ Views: Home, Game Simulator, Settings, Debug
-│  ├─ Pinia stores and composables for auth, quests, settings, and UI state
-│  └─ src/api/tauri.ts — typed Tauri IPC client
+├─ Frontend (src/) — Vue 3, Vite, TypeScript, and Pinia
+│  ├─ My Tasks, Global Quests, Game Simulator, Settings, Discord Console, and Debug
+│  ├─ Account state, quest grouping and queues, and progress display
+│  └─ Typed Tauri command wrappers in src/api/
 │
-├─ Tauri 2 Rust application
-│  ├─ Discord API and Gateway integration
-│  ├─ CDP client and quest execution for video, stream, activity, and game quests
-│  ├─ Official Discord and Vesktop providers for discovery, launch, and process supervision
-│  ├─ Token extraction and platform capability detection
-│  ├─ Game simulation and manual CDP game sessions
-│  └─ Runtime identity auditing and platform runtime bridge management
+├─ Desktop backend (src-tauri/) — Tauri 2 and Rust
+│  ├─ Discord REST client, local account detection, and session management
+│  ├─ Quest execution, game simulation, idle sessions, and process cleanup
+│  ├─ Proxy settings, system credential storage, and Discord media loading
+│  ├─ System, Telegram, Discord, and custom webhook notifications
+│  └─ Signed update downloads, package verification, and installation
 │
 ├─ Workspace crates
-│  ├─ discord-cdp-launch-core — cross-platform client discovery and launch core
-│  ├─ src-cdp-launcher — optional Discord/Vesktop CDP launcher sidecar
-│  └─ src-runner — minimal game-process runner sidecar
+│  ├─ crates/discord-cdp-launch-core — Discord and Vesktop discovery, launch, and supervision
+│  ├─ src-cdp-launcher — desktop-client launcher bundled as waybridge
+│  └─ src-runner — embedded game-simulation runner built as stagecraft
 │
-└─ Discord services
-   ├─ REST API — quests, accounts, rewards, and profile data
-   ├─ Gateway — account and activity events
-   └─ Discord/Vesktop CDP targets — browser automation and session capture
+└─ External services
+   ├─ Discord REST API and CDN — quest, account, reward, and media data
+   ├─ discordquest.com — community quest catalog and regional availability data
+   └─ GitHub Releases — release notes and update packages
 ```
 
-The frontend communicates with the Rust backend through Tauri IPC. The backend owns Discord networking, local credential extraction, CDP sessions, quest execution, process cleanup, and platform-specific integration.
+The frontend calls Rust commands and receives progress events over Tauri IPC. The backend uses the selected proxy settings for Discord API and media requests, the Global Quests catalog, web-based notifications, and update checks and downloads. Chrome DevTools Protocol (CDP) sessions connect directly to local Discord or Vesktop clients.
 
 Explore the codebase with [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Masterain98/discord-quest-helper)
 

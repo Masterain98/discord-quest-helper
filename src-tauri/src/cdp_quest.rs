@@ -1259,11 +1259,11 @@ const JS_CLEANUP_SPOOF: &str = r#"
                 Array.isArray(game.thirdPartySkus))) return [];
             return raw.map(game => ({ ...game, third_party_skus: game.thirdPartySkus }));
         }
+        let needsObserverSettle = false;
         async function cleanupOne(dqh, name) {
             dqh._spoofActive = false;
             dqh._videoRunning = false;
             dqh.initialized = false;
-            let awaitedObserverRefresh = false;
 
             if (dqh._origDispatch && dqh.FluxDispatcher) {
                 dqh.FluxDispatcher.dispatch = dqh._origDispatch;
@@ -1320,7 +1320,7 @@ const JS_CLEANUP_SPOOF: &str = r#"
                         if (pending && typeof pending.then === "function") await pending.catch(() => {});
                     }
                 } catch(e) {}
-                awaitedObserverRefresh = true;
+                needsObserverSettle = true;
             }
 
             try {
@@ -1356,32 +1356,42 @@ const JS_CLEANUP_SPOOF: &str = r#"
                     return true;
                 });
             }
-            try {
-                if (dqh.FluxDispatcher && dqh._fakeGame) {
-                    dqh.FluxDispatcher.dispatch({ type: "RUNNING_GAMES_CHANGE", removed: [dqh._fakeGame], added: [], games: remaining });
+            if (dqh._fakeGame) {
+                if (!dqh.FluxDispatcher) throw new Error("Cannot remove the simulated running game");
+                await dqh.FluxDispatcher.dispatch({ type: "RUNNING_GAMES_CHANGE", removed: [dqh._fakeGame], added: [], games: remaining });
+                if (dqh.RunningGameStore) {
+                    const games = dqh.RunningGameStore.getRunningGames();
+                    if (!Array.isArray(games) || games.some(game => game && (
+                        game === dqh._fakeGame ||
+                        (dqh._fakeGame.pid != null && game.pid === dqh._fakeGame.pid) ||
+                        (game.pid == null && String(game.id) === String(dqh._fakeGame.id))
+                    ))) throw new Error("The simulated running game is still present");
                 }
-            } catch(e) {}
+            }
 
             try {
                 delete window[name];
             } catch (e) {
                 try { window[name] = undefined; } catch (e2) {}
             }
-            return awaitedObserverRefresh;
         }
 
         let cleaned = 0;
-        let needsObserverSettle = false;
+        const failures = [];
         for (const name of names) {
             const dqh = window[name];
             if (!isDqhBridge(dqh)) continue;
-            needsObserverSettle = (await cleanupOne(dqh, name)) || needsObserverSettle;
-            cleaned++;
+            try {
+                await cleanupOne(dqh, name);
+                cleaned++;
+            } catch (error) {
+                failures.push(String(error));
+            }
         }
         if (needsObserverSettle) {
             await new Promise(resolve => setTimeout(resolve, 3000));
         }
-        return JSON.stringify({ success: true, cleaned });
+        return JSON.stringify({ success: failures.length === 0, cleaned, error: failures.join("; ") });
     } catch (e) {
         return JSON.stringify({ success: false, error: String(e) });
     }
@@ -1885,9 +1895,32 @@ pub(crate) async fn cdp_cleanup_after_stop(port: u16, context: &str, cancelled: 
     }
 }
 
+pub(crate) async fn verify_quest_cleanup_before_update(
+    session: &cdp_client::QuestCleanupSession,
+) -> Result<()> {
+    if !session.needs_cleanup().await? {
+        return Ok(());
+    }
+    let cleanup = cdp_cleanup(session.port, CDP_CLEANUP_CANCEL_ATTEMPTS, Some(session)).await;
+    if cleanup.is_err() && matches!(session.needs_cleanup().await, Ok(false)) {
+        return Ok(());
+    }
+    cleanup
+}
+
 /// Cleanup spoofed stores via CDP and verify every Discord page target is clean.
 async fn cdp_cleanup_with_attempts(port: u16, max_attempts: u32) -> Result<()> {
+    cdp_cleanup(port, max_attempts, None).await
+}
+
+async fn cdp_cleanup(
+    port: u16,
+    max_attempts: u32,
+    session: Option<&cdp_client::QuestCleanupSession>,
+) -> Result<()> {
     use crate::logger::{log, LogCategory, LogLevel};
+    let captured = cdp_client::task_cleanup_session();
+    let session = session.or(captured.as_ref());
 
     let max_attempts = max_attempts.max(1);
     let cleanup_js = with_bridge(JS_CLEANUP_SPOOF);
@@ -1896,7 +1929,8 @@ async fn cdp_cleanup_with_attempts(port: u16, max_attempts: u32) -> Result<()> {
     for attempt in 1..=max_attempts {
         let mut cleanup_success_count = 0usize;
 
-        match cdp_client::execute_js_via_all_discord_targets(port, &cleanup_js, true, 15).await {
+        match cdp_client::execute_js_via_discord_targets(port, &cleanup_js, true, 15, session).await
+        {
             Ok(results) => {
                 let mut error_count = 0usize;
 
@@ -1960,11 +1994,12 @@ async fn cdp_cleanup_with_attempts(port: u16, max_attempts: u32) -> Result<()> {
             }
         }
 
-        match cdp_client::execute_js_via_all_discord_targets(
+        match cdp_client::execute_js_via_discord_targets(
             port,
             &verify_js,
             false,
             CDP_CLEANUP_VERIFY_TIMEOUT_SECS,
+            session,
         )
         .await
         {
@@ -4267,7 +4302,7 @@ mod tests {
                         "error":"enrollment lookup failed"}));
                 } else if expression.contains("stopped: true") {
                     "stop"
-                } else if expression.contains("awaitedObserverRefresh") {
+                } else if expression.contains("async function cleanupOne") {
                     "cleanup"
                 } else if expression.contains("let dqhPresent = false") {
                     "verify-cleanup"
@@ -4304,7 +4339,7 @@ mod tests {
             if expression.contains("moduleLoaderPresent:") {
                 return fake_runtime_reply();
             }
-            let step = if expression.contains("awaitedObserverRefresh") {
+            let step = if expression.contains("async function cleanupOne") {
                 "cleanup"
             } else if expression.contains("let dqhPresent = false") {
                 "verify-cleanup"
@@ -4338,7 +4373,7 @@ mod tests {
             let requests = counts.clone();
             let server = FakeQuestCdp::start(move |expression| {
                 let mut counts = requests.lock().unwrap();
-                if expression.contains("awaitedObserverRefresh") {
+                if expression.contains("async function cleanupOne") {
                     counts.0 += 1;
                     fake_script_reply(serde_json::json!({"success":true}))
                 } else if expression.contains("let dqhPresent = false") {
@@ -4474,7 +4509,7 @@ mod tests {
                     );
                 } else if expression.contains("let dqhPresent = false") {
                     requests.lock().unwrap().push("verify-cleanup");
-                } else if expression.contains("awaitedObserverRefresh") {
+                } else if expression.contains("async function cleanupOne") {
                     requests.lock().unwrap().push("cleanup");
                 } else {
                     panic!("unexpected startup or polling expression");

@@ -29,5 +29,5 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.30", features = ["signal", "process"] }
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", features = ["signal", "process", "poll"] }

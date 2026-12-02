@@ -1,23 +1,24 @@
-## What's New in 0.12.1
+## What's New in 0.12.2-rc1
 
-### Claim rewards in Discord
+This release candidate is available for real-world testing before 0.12.2.
 
-1. Quest rewards now always require manual claiming in Discord. With CDP connected, choose Claim in Discord to open the corresponding quest. For group rewards, the app guides you through opening each quest and checking its claimed status before continuing.
-2. Without a CDP connection, reward actions show a reminder to claim manually in Discord, with a shortcut to client integration settings. Updated reward labels, guidance, and navigation error messages.
+### Signed updates in the app
 
-### Quest display and Discord connection fixes
+1. Check for updates in Settings > About and read release notes there or from the title bar when an update is available. The app can download and verify signed updates in the background, with progress shown for manual downloads.
+2. Choose when to restart and install. The app stops active quests, game simulations, and idle sessions before installing. On Windows, automatic downloads wait on metered connections by default, with an option to allow them.
+3. In-app installation supports Windows MSI and portable releases, Apple silicon macOS app bundles, and Linux x64 AppImages. Use the GitHub release link for Debian packages and other installations that need a manual update.
+4. Windows portable updates replace the app and its helper together and restore both if the replacement or relaunch fails.
 
-3. Completed quests now appear as individual cards, including rewards that have not been claimed yet. Only unfinished quests remain stacked, and refreshed completion states automatically update the groups.
-4. Group summaries now exclude completed quests from progress, reward totals, counts, and expiry information, while still including unfinished members hidden by the current tab.
-5. Fixed CDP startup when the launcher detects a running Discord client that the initial client scan missed. The app now shows the restart confirmation dialog when that client needs to restart.
+### Network proxy settings
 
-### Updates and maintenance
+5. Choose the system proxy, a direct connection, or a custom HTTP, HTTPS, SOCKS5, or SOCKS5H proxy in Settings > Network. Optional proxy credentials are saved in the system credential store.
+6. See the effective route to Discord and test a connection before saving, with the exit IP and latency shown on success. New requests use the saved settings immediately.
+7. The selected route applies to Discord API and media requests, Global Quests, update checks and downloads, and web-based notifications. Local CDP connections stay direct.
 
-6. Bumped default client config:
-    - build number to `679963`
-    - native build number to `99581`
-    - client version to `1.0.9270`
-    - Chrome version to `152.0.7977.169`
-    - Electron version to `44.11.4`
+### Reliability and maintenance
 
-7. Updated Vue to `3.5.44`, vue-i18n to `11.4.14`, Tauri API and CLI to `2.12.4`, the Tauri shell plugin to `2.4.1`, and rustls to `0.23.46`, along with build, test, and other supporting dependencies.
+8. Improved recovery after system proxy changes. The app refreshes its connections when the route changes and can keep using the last known route if system proxy detection temporarily fails.
+9. Improved cleanup of Discord quest activity and game simulations before an update. The app pauses the quest queue while preparing to install. On startup, Discord RPC can retry a temporary connection failure up to three times, waiting 1, 2, and 4 seconds between attempts. A lost connection during an active session still requires a manual restart.
+10. Updated release packaging for in-app updates and added signature verification before publishing signed releases.
+11. Bumped the default Discord client build number to `683143`.
+12. Updated Vue to `3.5.46`, vue-i18n to `11.4.24`, Tauri API to `2.12.5`, Tauri CLI to `2.12.6`, Vite to `7.3.8`, and PostCSS to `8.5.34`, along with build, test, and other supporting dependencies.

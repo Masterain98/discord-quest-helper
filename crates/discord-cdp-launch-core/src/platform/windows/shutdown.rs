@@ -372,7 +372,7 @@ fn quit_target(target: &CdpTarget) -> bool {
         && target.web_socket_debugger_url.is_some()
 }
 
-fn port_owned_by(port: u16, pid: u32) -> bool {
+pub(crate) fn port_owned_by(port: u16, pid: u32) -> bool {
     let mut bytes = 0;
     let result = unsafe {
         GetExtendedTcpTable(
@@ -425,9 +425,11 @@ fn port_owned_by(port: u16, pid: u32) -> bool {
                 count,
             )
         };
-        return rows
-            .iter()
-            .any(|row| row.dwOwningPid == pid && u16::from_be(row.dwLocalPort as u16) == port);
+        return rows.iter().any(|row| {
+            row.dwOwningPid == pid
+                && u16::from_be(row.dwLocalPort as u16) == port
+                && (row.dwLocalAddr == 0 || row.dwLocalAddr.to_ne_bytes() == [127, 0, 0, 1])
+        });
     }
     false
 }

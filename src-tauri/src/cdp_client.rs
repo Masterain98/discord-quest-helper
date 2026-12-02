@@ -23,10 +23,85 @@ pub async fn ensure_supported_automation_client(port: u16) -> Result<(), String>
     supported_automation_endpoint(port).await.map(|_| ())
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct AutomationEndpointIdentity {
     browser_socket: String,
     user_agent: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct QuestCleanupSession {
+    pub(crate) port: u16,
+    endpoint: AutomationEndpointIdentity,
+    owners: Vec<(u32, u64)>,
+}
+
+impl QuestCleanupSession {
+    pub(crate) async fn capture(port: u16) -> Result<Self, String> {
+        let endpoint = supported_automation_endpoint(port).await?;
+        let owners = tauri::async_runtime::spawn_blocking(move || {
+            discord_cdp_launch_core::cdp_diagnostic_processes(&[], None, port)
+                .into_iter()
+                .filter(|process| process.remote_debugging_port == Some(port))
+                .filter(|process| {
+                    discord_cdp_launch_core::process_owns_ipv4_listener(port, process.pid)
+                })
+                .map(|process| {
+                    let started = process.process_start_id?;
+                    process.provider_id?;
+                    Some((process.pid, started))
+                })
+                .collect::<Option<Vec<_>>>()
+                .unwrap_or_default()
+        });
+        let owners = owners
+            .await
+            .map_err(|_| "Could not identify the CDP process")?;
+        if owners.len() != 1 {
+            return Err("Could not identify a single Discord CDP process. Close extra Discord clients and restart in CDP mode before starting this quest.".into());
+        }
+        if supported_automation_endpoint(port).await? != endpoint {
+            return Err("The Discord CDP endpoint changed during quest startup. Try again.".into());
+        }
+        Ok(Self {
+            port,
+            endpoint,
+            owners,
+        })
+    }
+
+    pub(crate) async fn needs_cleanup(&self) -> Result<bool> {
+        if self.is_original_endpoint().await {
+            // An empty page list from the same browser confirms the renderer
+            // is gone. A failed listing is inconclusive.
+            if get_cdp_targets(self.port)
+                .await
+                .is_ok_and(|targets| targets.iter().all(|target| target.target_type != "page"))
+                && self.is_original_endpoint().await
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+        let owners = self.owners.clone();
+        let gone = !owners.is_empty()
+            && tauri::async_runtime::spawn_blocking(move || {
+                owners.into_iter().all(|(pid, started)| {
+                    discord_cdp_launch_core::process_instance_has_exited(pid, started)
+                })
+            })
+            .await?;
+        if gone {
+            return Ok(false);
+        }
+        anyhow::bail!("The original Discord session may still be running, but its CDP endpoint could not be verified")
+    }
+
+    async fn is_original_endpoint(&self) -> bool {
+        read_browser_metadata(self.port)
+            .await
+            .is_ok_and(|metadata| endpoint_identity(&metadata).as_ref() == Ok(&self.endpoint))
+    }
 }
 
 async fn supported_automation_endpoint(port: u16) -> Result<AutomationEndpointIdentity, String> {
@@ -306,6 +381,38 @@ struct BoundDiscordTarget {
 tokio::task_local! {
     static TASK_TARGET: std::cell::RefCell<Option<BoundDiscordTarget>>;
     static TASK_DOCUMENTS: std::cell::RefCell<std::collections::HashMap<String, String>>;
+    static TASK_CLEANUP_SESSION: QuestCleanupSession;
+}
+
+pub(crate) fn task_cleanup_session() -> Option<QuestCleanupSession> {
+    TASK_CLEANUP_SESSION.try_with(Clone::clone).ok()
+}
+
+pub(crate) async fn with_quest_cleanup_session<T>(
+    session: Option<QuestCleanupSession>,
+    future: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some(session) = session else {
+        return future.await;
+    };
+    let expected = session.clone();
+    TASK_CLEANUP_SESSION
+        .scope(
+            session,
+            with_pinned_discord_session(async move {
+                if !expected.is_original_endpoint().await {
+                    anyhow::bail!("cdp_target_invalidated: captured Discord endpoint changed");
+                }
+                pin_discord_target(expected.port).await?;
+                if !expected.is_original_endpoint().await {
+                    anyhow::bail!(
+                        "cdp_target_invalidated: browser changed while binding the quest renderer"
+                    );
+                }
+                future.await
+            }),
+        )
+        .await
 }
 
 pub async fn with_pinned_discord_session<T, F: std::future::Future<Output = Result<T>>>(
@@ -1253,15 +1360,21 @@ pub async fn capture_discord_auth_via_cdp(
 ///
 /// This is used for best-effort cleanup, ensuring spoof state is removed even when
 /// Discord exposes multiple page targets and the "active" one changes between calls.
-pub async fn execute_js_via_all_discord_targets(
+pub(crate) async fn execute_js_via_discord_targets(
     port: u16,
     js_code: &str,
     await_promise: bool,
     timeout_secs: u64,
+    session: Option<&QuestCleanupSession>,
 ) -> Result<Vec<CdpTargetExecutionResult>> {
     use crate::logger::{log, LogCategory, LogLevel};
 
     let targets = get_cdp_targets(port).await?;
+    if let Some(session) = session {
+        if !session.is_original_endpoint().await {
+            anyhow::bail!("The Discord browser changed before cleanup");
+        }
+    }
 
     let selected_targets: Vec<_> = select_discord_targets(&targets)
         .into_iter()
@@ -1750,6 +1863,35 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn unreachable_cleanup_endpoint_requires_evidence_the_original_process_exited() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let mut session = QuestCleanupSession {
+            port,
+            endpoint: AutomationEndpointIdentity {
+                browser_socket: "fixture".into(),
+                user_agent: "fixture".into(),
+            },
+            owners: Vec::new(),
+        };
+        let pending = std::sync::Mutex::new(vec![session.clone()]);
+        assert!(crate::verify_pending_update_cdp_cleanup(&pending)
+            .await
+            .is_err());
+        assert_eq!(pending.lock().unwrap().len(), 1);
+
+        session.owners.push((i32::MAX as u32, 1));
+        pending.lock().unwrap().push(session);
+        assert!(crate::verify_pending_update_cdp_cleanup(&pending)
+            .await
+            .is_err());
+        let pending = pending.lock().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].owners.is_empty());
+    }
+
+    #[tokio::test]
     async fn automation_preflight_identifies_wrappers_without_renderer_injection() {
         use discord_cdp_launch_core::CdpPortOwner;
         use std::io::Write;
@@ -1775,6 +1917,7 @@ mod tests {
             ] {
                 let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
                 let port = listener.local_addr().unwrap().port();
+                let (finished, client_done) = std::sync::mpsc::channel();
                 let server = std::thread::spawn(move || {
                     let (mut stream, _) = listener.accept().unwrap();
                     stream
@@ -1786,14 +1929,14 @@ mod tests {
                     );
                     let body = serde_json::json!({"User-Agent": agent,
                         "webSocketDebuggerUrl":format!("ws://127.0.0.1:{port}/devtools/browser/fixture")}).to_string();
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    )
+                    stream.write_all(format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+                    ).as_bytes())
                     .unwrap();
+                    let _ = client_done.recv_timeout(Duration::from_secs(3));
                 });
                 let result = ensure_supported_automation_endpoint(port, owner).await;
+                let _ = finished.send(());
                 server.join().unwrap();
                 let expected_error = expected_error
                     .or((owner == CdpPortOwner::Other).then_some("Unsupported CDP client"));
@@ -1874,6 +2017,7 @@ mod tests {
         for chunked in [false, true] {
             let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let port = listener.local_addr().unwrap().port();
+            let (finished, client_done) = std::sync::mpsc::channel();
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
@@ -1881,11 +2025,11 @@ mod tests {
                     .unwrap();
                 read_fixture_http_request(&mut stream);
                 if chunked {
-                    write!(stream, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").unwrap();
-                    let body = vec![b' '; CDP_METADATA_MAX_BYTES + 1];
-                    write!(stream, "{:x}\r\n", body.len()).unwrap();
-                    let _ = stream.write_all(&body);
-                    let _ = stream.write_all(b"\r\n0\r\n\r\n");
+                    let size = CDP_METADATA_MAX_BYTES + 1;
+                    let mut response = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{size:x}\r\n").into_bytes();
+                    response.resize(response.len() + size, b' ');
+                    response.extend_from_slice(b"\r\n0\r\n\r\n");
+                    let _ = stream.write_all(&response);
                 } else {
                     write!(
                         stream,
@@ -1894,8 +2038,10 @@ mod tests {
                     )
                     .unwrap();
                 }
+                let _ = client_done.recv_timeout(Duration::from_secs(3));
             });
             let error = read_browser_metadata(port).await.unwrap_err();
+            let _ = finished.send(());
             server.join().unwrap();
             assert!(error.contains("exceeds"), "{error}");
         }

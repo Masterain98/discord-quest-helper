@@ -1,9 +1,11 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_update;
 mod cdp_client;
 mod cdp_game_spoof;
 mod cdp_quest;
+mod credential_store;
 mod discord_api;
 mod discord_cdp_commands;
 mod discord_console;
@@ -12,6 +14,8 @@ mod game_idle;
 mod game_simulator;
 mod logger;
 mod models;
+mod network;
+mod network_media;
 mod notifications;
 mod platform_capabilities;
 mod quest_completer;
@@ -39,7 +43,6 @@ use tauri::{Emitter, Listener, Manager, State, WebviewWindowBuilder};
 static SUPER_PROPERTIES_MANAGER: Lazy<std::sync::Arc<Mutex<XSuperPropertiesManager>>> =
     Lazy::new(|| std::sync::Arc::new(Mutex::new(XSuperPropertiesManager::new())));
 
-const APP_EXIT_RPC_DISCONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 /// Bound for waiting on a cancelled quest task. CDP cancel cleanup uses one
 /// 15s evaluation; keep headroom for a poll-loop select to notice cancel.
 const QUEST_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
@@ -79,19 +82,44 @@ impl AppExitCleanupState {
 }
 
 static APP_EXIT_CLEANUP: AppExitCleanupState = AppExitCleanupState::new();
+static APP_INSTALL_OR_EXIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Global state: Discord API client
 struct AppState {
     client: Mutex<Option<DiscordApiClient>>,
     authentication_generation: AuthenticationGeneration,
     authenticated_user: Mutex<Option<DiscordUser>>,
-    quest_state: Mutex<Option<QuestState>>,
+    quest_state: tokio::sync::Mutex<Option<QuestState>>,
+    pending_update_cdp_cleanup: Mutex<Vec<cdp_client::QuestCleanupSession>>,
     manual_cdp_game: tokio::sync::Mutex<ManualCdpGameSessionState>,
     game_idle: std::sync::Arc<game_idle::GameIdleManager>,
     simulation_history: std::sync::Arc<simulation_history::SimulationHistory>,
     /// Serializes quest startup, manual CDP startup, and active-work teardown
     /// so the two Discord-activity owners cannot both pass their idle checks.
     activity_gate: tokio::sync::Mutex<()>,
+    update_epoch: AtomicU64,
+}
+
+impl AppState {
+    async fn lock_activity_start(&self) -> Result<tokio::sync::MutexGuard<'_, ()>, String> {
+        let epoch = self.update_epoch.load(Ordering::Acquire);
+        if epoch & 1 != 0 {
+            return Err("An application update is in progress".into());
+        }
+        let guard = self.activity_gate.lock().await;
+        if self.update_epoch.load(Ordering::Acquire) != epoch {
+            return Err("The application update interrupted this activity start".into());
+        }
+        Ok(guard)
+    }
+}
+
+struct Updating<'a>(&'a AtomicU64);
+
+impl Drop for Updating<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Release);
+    }
 }
 
 #[derive(Default)]
@@ -250,10 +278,11 @@ mod app_exit_cleanup_state_tests {
 
 #[cfg(test)]
 mod quest_stop_wait_tests {
-    use super::await_quest_task;
+    use super::{cancel_and_join_quest, QuestState};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
+    use tokio::sync::Mutex;
 
     #[tokio::test]
     async fn waiting_for_a_quest_task_observes_cleanup_before_returning() {
@@ -264,8 +293,42 @@ mod quest_stop_wait_tests {
             cleaned_for_task.store(true, Ordering::SeqCst);
         });
 
-        await_quest_task(join).await;
+        let (cancel_flag, _cancellation) = tokio::sync::mpsc::channel(1);
+        let slot = Mutex::new(Some(QuestState {
+            quest_id: "quest".into(),
+            cancel_flag,
+            cdp_cleanup: None,
+            join: Some(join),
+        }));
+        cancel_and_join_quest(&slot).await.unwrap();
         assert!(cleaned.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timed_out_quest_remains_available_for_a_stop_retry() {
+        let (cancel, mut cancellation) = tokio::sync::mpsc::channel(1);
+        let (finish, finished) = tokio::sync::oneshot::channel();
+        let join = tokio::spawn(async move {
+            cancellation.recv().await.unwrap();
+            finished.await.unwrap();
+        });
+        let slot = Mutex::new(Some(QuestState {
+            quest_id: "quest".into(),
+            cancel_flag: cancel,
+            cdp_cleanup: None,
+            join: Some(join),
+        }));
+
+        assert!(cancel_and_join_quest(&slot).await.is_err());
+        {
+            let state = slot.lock().await;
+            let quest = state.as_ref().unwrap();
+            assert_eq!(quest.quest_id, "quest");
+            assert!(!quest.join.as_ref().unwrap().is_finished());
+        }
+        finish.send(()).unwrap();
+        assert!(cancel_and_join_quest(&slot).await.unwrap().is_some());
+        assert!(slot.lock().await.is_none());
     }
 }
 
@@ -801,13 +864,15 @@ async fn start_video_quest(
     state: State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
-    let _gate = state.activity_gate.lock().await;
+    let _gate = state.lock_activity_start().await?;
     state.game_idle.ensure_idle().await?;
     ensure_no_running_simulated_game()?;
     stop_active_work_internal(&state).await?;
 
-    let client = state.client.lock().unwrap();
-    let client = client
+    let client = state
+        .client
+        .lock()
+        .unwrap()
         .as_ref()
         .ok_or_else(|| "Not logged in".to_string())?
         .clone();
@@ -831,7 +896,7 @@ async fn start_video_quest(
             let _ = app_handle.emit("quest-error", format!("Video quest failed: {:#}", e));
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, None).await;
 
     Ok(())
 }
@@ -846,7 +911,7 @@ async fn start_stream_quest(
     state: State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
-    let _gate = state.activity_gate.lock().await;
+    let _gate = state.lock_activity_start().await?;
     state.game_idle.ensure_idle().await?;
     ensure_no_running_simulated_game()?;
     stop_active_work_internal(&state).await?;
@@ -877,7 +942,7 @@ async fn start_stream_quest(
             let _ = app_handle.emit("quest-error", format!("Stream quest failed: {:#}", e));
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, None).await;
 
     Ok(())
 }
@@ -892,7 +957,7 @@ async fn start_game_heartbeat_quest(
     state: State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
-    let _gate = state.activity_gate.lock().await;
+    let _gate = state.lock_activity_start().await?;
     state.game_idle.ensure_idle().await?;
     ensure_no_running_simulated_game()?;
     stop_active_work_internal(&state).await?;
@@ -926,7 +991,7 @@ async fn start_game_heartbeat_quest(
             );
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, None).await;
 
     Ok(())
 }
@@ -1000,17 +1065,23 @@ async fn start_play_activity_quest(
     if transport == PlayActivityTransport::DirectApi && client.is_none() {
         return Err("Not logged in".to_string());
     }
-    let _gate = state.activity_gate.lock().await;
+    let _gate = state.lock_activity_start().await?;
     state.game_idle.ensure_idle().await?;
     ensure_no_running_simulated_game()?;
     if transport == PlayActivityTransport::Cdp {
         ensure_cdp_account_consistency(&state, cdp_port).await?;
     }
     stop_active_work_internal(&state).await?;
+    let cdp_cleanup = if transport == PlayActivityTransport::Cdp {
+        Some(cdp_client::QuestCleanupSession::capture(cdp_port).await?)
+    } else {
+        None
+    };
     let quest_id_for_state = quest_id.clone();
     let (cancel_tx, cancel_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let task_cleanup = cdp_cleanup.clone();
     let join = tokio::spawn(async move {
-        let result = cdp_client::with_pinned_discord_session(async {
+        let result = cdp_client::with_quest_cleanup_session(task_cleanup.clone(), async {
             if transport == PlayActivityTransport::Cdp {
                 cdp_quest::complete_play_activity_via_cdp(
                     cdp_port,
@@ -1044,13 +1115,10 @@ async fn start_play_activity_quest(
         .await;
 
         if let Err(error) = result {
-            if transport == PlayActivityTransport::Cdp {
-                cdp_quest::cdp_cleanup_after_stop(
-                    cdp_port,
-                    "task failed or target invalidated",
-                    true,
-                )
-                .await;
+            if let Some(session) = &task_cleanup {
+                if let Err(cleanup) = cdp_quest::verify_quest_cleanup_before_update(session).await {
+                    eprintln!("PLAY_ACTIVITY quest cleanup failed: {cleanup}");
+                }
             }
             let _ = app_handle.emit(
                 "quest-error",
@@ -1058,7 +1126,7 @@ async fn start_play_activity_quest(
             );
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, cdp_cleanup).await;
 
     Ok(())
 }
@@ -1080,11 +1148,12 @@ async fn start_cdp_quest(
     state: State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
-    let _gate = state.activity_gate.lock().await;
+    let _gate = state.lock_activity_start().await?;
     state.game_idle.ensure_idle().await?;
     ensure_no_running_simulated_game()?;
     ensure_cdp_account_consistency(&state, cdp_port).await?;
     stop_active_work_internal(&state).await?;
+    let cdp_cleanup = Some(cdp_client::QuestCleanupSession::capture(cdp_port).await?);
     let quest_id_for_state = quest_id.clone();
     let (cancel_tx, cancel_rx) = tokio::sync::mpsc::channel::<()>(1);
 
@@ -1093,8 +1162,9 @@ async fn start_cdp_quest(
     // Clone the API client for progress polling (play/stream quests)
     let client = state.client.lock().unwrap().clone();
 
+    let task_cleanup = cdp_cleanup.clone();
     let join = tokio::spawn(async move {
-        let result = cdp_client::with_pinned_discord_session(async {
+        let result = cdp_client::with_quest_cleanup_session(task_cleanup.clone(), async {
             match quest_type_clone.as_str() {
                 "play" => {
                     cdp_quest::complete_play_quest_via_cdp(
@@ -1159,15 +1229,18 @@ async fn start_cdp_quest(
         .await;
 
         if let Err(e) = result {
-            cdp_quest::cdp_cleanup_after_stop(cdp_port, "task failed or target invalidated", true)
-                .await;
+            if let Some(session) = &task_cleanup {
+                if let Err(cleanup) = cdp_quest::verify_quest_cleanup_before_update(session).await {
+                    eprintln!("CDP quest cleanup failed: {cleanup}");
+                }
+            }
             let _ = app_handle.emit(
                 "quest-error",
                 cdp_quest::quest_error_payload(&e, "CDP quest failed"),
             );
         }
     });
-    store_running_quest(&state, quest_id_for_state, cancel_tx, join);
+    store_running_quest(&state, quest_id_for_state, cancel_tx, join, cdp_cleanup).await;
 
     Ok(())
 }
@@ -1179,72 +1252,107 @@ async fn stop_quest(state: State<'_, AppState>) -> Result<(), String> {
     stop_active_work_internal(&state).await
 }
 
-fn store_running_quest(
+#[tauri::command]
+async fn is_background_quest_running(
+    quest_id: String,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    let _gate = state.activity_gate.lock().await;
+    let quest = state.quest_state.lock().await;
+    Ok(quest.as_ref().is_some_and(|quest| {
+        quest.quest_id == quest_id && quest.join.as_ref().is_some_and(|join| !join.is_finished())
+    }))
+}
+
+async fn store_running_quest(
     state: &State<'_, AppState>,
     quest_id: String,
     cancel_flag: tokio::sync::mpsc::Sender<()>,
     join: tokio::task::JoinHandle<()>,
+    cdp_cleanup: Option<cdp_client::QuestCleanupSession>,
 ) {
-    *state.quest_state.lock().unwrap() = Some(QuestState {
+    *state.quest_state.lock().await = Some(QuestState {
         quest_id,
         cancel_flag,
+        cdp_cleanup,
         join: Some(join),
     });
 }
 
-async fn stop_quest_internal(state: &State<'_, AppState>) {
-    let quest = {
-        let mut quest_state = state.quest_state.lock().unwrap();
-        quest_state.take()
-    };
-
-    if let Some(quest) = quest {
-        let _ = quest.cancel_flag.send(()).await;
-        if let Some(join) = quest.join {
-            await_quest_task(join).await;
+async fn stop_quest_internal(state: &State<'_, AppState>) -> Result<Option<QuestState>, String> {
+    let quest = cancel_and_join_quest(&state.quest_state).await?;
+    if let Some(session) = quest.as_ref().and_then(|quest| quest.cdp_cleanup.as_ref()) {
+        let mut pending = state.pending_update_cdp_cleanup.lock().unwrap();
+        if !pending.contains(session) {
+            pending.push(session.clone());
         }
-        println!("Quest stopped");
     }
+    Ok(quest)
 }
 
-async fn await_quest_task(join: tokio::task::JoinHandle<()>) {
-    match tokio::time::timeout(QUEST_STOP_WAIT, join).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => {
-            eprintln!("Quest task ended with a join error after cancel: {error}");
+// Keep the join handle when cancellation times out so a later stop can retry.
+async fn cancel_and_join_quest(
+    slot: &tokio::sync::Mutex<Option<QuestState>>,
+) -> Result<Option<QuestState>, String> {
+    let mut slot = slot.lock().await;
+    if let Some(running) = slot.as_mut() {
+        let _ = running.cancel_flag.try_send(());
+        if let Some(join) = running.join.as_mut() {
+            match tokio::time::timeout(QUEST_STOP_WAIT, join).await {
+                Ok(result) => {
+                    running.join = None;
+                    if let Err(error) = result {
+                        return Err(format!("Quest task: {error}"));
+                    }
+                }
+                Err(_) => {
+                    return Err("Quest did not stop before the cleanup deadline".into());
+                }
+            }
         }
-        Err(_) => {
-            eprintln!(
-                "Quest task did not finish within {QUEST_STOP_WAIT:?} after cancel; leftover Discord activity may still be cleaned up in the background"
-            );
-        }
+    }
+    Ok(slot.take())
+}
+
+async fn stop_quest_for_update(
+    state: &State<'_, AppState>,
+    app: &tauri::AppHandle,
+) -> Result<(), String> {
+    let quest = stop_quest_internal(state).await?;
+    if let Some(stopped) = &quest {
+        let _ = app.emit("app-update-quest-stopped", &stopped.quest_id);
+    }
+    verify_pending_update_cdp_cleanup(&state.pending_update_cdp_cleanup).await
+}
+
+async fn verify_pending_update_cdp_cleanup(
+    pending: &Mutex<Vec<cdp_client::QuestCleanupSession>>,
+) -> Result<(), String> {
+    loop {
+        // The activity gate serializes this operation. Keep each session in
+        // the list until verified, including if the update times out.
+        let session = pending.lock().unwrap().last().cloned();
+        let Some(session) = session else {
+            return Ok(());
+        };
+        cdp_quest::verify_quest_cleanup_before_update(&session)
+            .await
+            .map_err(|error| format!("Quest cleanup: {error}"))?;
+        pending.lock().unwrap().pop();
     }
 }
 
 async fn ensure_no_active_quest(state: &State<'_, AppState>) -> Result<(), String> {
-    let stale = {
-        let mut quest_state = state.quest_state.lock().unwrap();
-        match quest_state.as_ref() {
-            Some(quest) if !quest.cancel_flag.is_closed() => {
-                return Err(
-                    "Stop the active quest before starting a manual CDP game simulation"
-                        .to_string(),
-                );
-            }
-            Some(_) => {
-                // Completed background tasks close their receiver. Discard that
-                // stale bookkeeping entry without treating it as an active quest,
-                // but still wait so any in-flight CDP cleanup can finish.
-                quest_state.take()
-            }
-            None => None,
-        }
-    };
-    if let Some(quest) = stale {
-        if let Some(join) = quest.join {
-            await_quest_task(join).await;
-        }
+    if state
+        .quest_state
+        .lock()
+        .await
+        .as_ref()
+        .is_some_and(|quest| !quest.cancel_flag.is_closed())
+    {
+        return Err("Stop the active quest before starting a manual CDP game simulation".into());
     }
+    stop_quest_internal(state).await?;
     Ok(())
 }
 
@@ -1277,7 +1385,7 @@ async fn stop_manual_cdp_game_simulation_internal(
 }
 
 async fn stop_active_work_internal(state: &State<'_, AppState>) -> Result<(), String> {
-    stop_quest_internal(state).await;
+    stop_quest_internal(state).await?;
     stop_manual_cdp_game_simulation_internal(state).await
 }
 
@@ -1309,7 +1417,7 @@ async fn run_simulated_game(
     app_id: String,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let _gate = state.activity_gate.lock().await;
+    let _gate = state.lock_activity_start().await?;
     state.game_idle.ensure_idle().await?;
     ensure_no_active_quest(&state).await?;
     state.manual_cdp_game.lock().await.ensure_idle()?;
@@ -1359,7 +1467,7 @@ async fn start_manual_cdp_game_simulation(
     // Keep the gate through activation so a concurrent quest start cannot
     // pass its idle check, install QuestState, and then allow this command
     // to inject a second Discord activity.
-    let _gate = state.activity_gate.lock().await;
+    let _gate = state.lock_activity_start().await?;
     state.game_idle.ensure_idle().await?;
     ensure_no_active_quest(&state).await?;
     ensure_no_running_simulated_game()?;
@@ -1421,7 +1529,7 @@ async fn start_game_idle(
     app: tauri::AppHandle,
 ) -> Result<game_idle::GameIdleStatus, String> {
     config.validate()?;
-    let _gate = state.activity_gate.lock().await;
+    let _gate = state.lock_activity_start().await?;
     let user = state
         .authenticated_user
         .lock()
@@ -1520,6 +1628,7 @@ async fn start_game_simulation_usage(
     if app_id.trim().is_empty() {
         return Ok(false);
     }
+    let _gate = state.lock_activity_start().await?;
     let user_id = state
         .authenticated_user
         .lock()
@@ -1570,18 +1679,28 @@ async fn stop_all_game_simulations(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let _gate = state.activity_gate.lock().await;
+    stop_all_game_simulations_locked(&state, &app, |_| {}).await
+}
+
+async fn stop_all_game_simulations_locked(
+    state: &State<'_, AppState>,
+    app: &tauri::AppHandle,
+    on_game_stopped: impl Fn(&str) + Send + 'static,
+) -> Result<(), String> {
     let idle_error = state
         .game_idle
-        .stop(std::sync::Arc::clone(&state.simulation_history), &app)
+        .stop(std::sync::Arc::clone(&state.simulation_history), app)
         .await
         .err();
-    let active_work_error = stop_active_work_internal(&state).await.err();
+    let active_work_error = stop_active_work_internal(state).await.err();
 
-    let process_error = match tauri::async_runtime::spawn_blocking(|| {
+    let process_error = match tauri::async_runtime::spawn_blocking(move || {
         let mut first_error = None;
         for executable in game_simulator::running_simulated_game_names() {
             if let Err(error) = game_simulator::stop_simulated_game(&executable) {
                 first_error.get_or_insert_with(|| error.to_string());
+            } else {
+                on_game_stopped(&executable);
             }
         }
         first_error
@@ -1593,11 +1712,16 @@ async fn stop_all_game_simulations(
     };
 
     let rpc_error = clear_discord_rpc().await.err();
-    let history_error = state
-        .simulation_history
-        .finish_active(Some(&app))
-        .await
-        .err();
+    let history_error =
+        if idle_error.is_none() && active_work_error.is_none() && process_error.is_none() {
+            state
+                .simulation_history
+                .finish_active(Some(app))
+                .await
+                .err()
+        } else {
+            None
+        };
 
     match idle_error
         .or(active_work_error)
@@ -1629,16 +1753,20 @@ async fn fetch_detectable_games(state: State<'_, AppState>) -> Result<Vec<Detect
     }
 
     // ── Unauthenticated fallback ──────────────────────────────────────────
-    let http = reqwest::Client::builder()
-        .user_agent(super_properties::discord_user_agent(
-            super_properties::DEFAULT_CLIENT_VERSION,
-        ))
-        .connect_timeout(std::time::Duration::from_secs(8))
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
+    const API_BASE: &str = "https://discord.com/api/v9";
+    static DETECTABLE_GAMES: network::HttpClient = network::HttpClient::new();
+    let http = DETECTABLE_GAMES
+        .get(API_BASE, |builder| {
+            builder
+                .user_agent(super_properties::discord_user_agent(
+                    super_properties::DEFAULT_CLIENT_VERSION,
+                ))
+                .connect_timeout(std::time::Duration::from_secs(8))
+                .timeout(std::time::Duration::from_secs(20))
+        })
+        .await
         .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
 
-    const API_BASE: &str = "https://discord.com/api/v9";
     let games_url = format!("{}/applications/detectable", API_BASE);
     let apps_url = format!("{}/applications/non-games/detectable", API_BASE);
 
@@ -1821,115 +1949,153 @@ async fn get_quest_decisions_debug(
 }
 
 mod rpc;
-mod runner;
 
-use once_cell::sync::OnceCell;
-static DISCORD_RPC_CLIENT: OnceCell<Mutex<Option<rpc::Client>>> = OnceCell::new();
+struct DiscordRpcState {
+    client: Option<rpc::Client>,
+    generation: tokio::sync::watch::Sender<u64>,
+}
 
-fn get_discord_rpc_client() -> &'static Mutex<Option<rpc::Client>> {
-    DISCORD_RPC_CLIENT.get_or_init(|| Mutex::new(None))
+impl DiscordRpcState {
+    fn invalidate(&self) {
+        self.generation
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+}
+
+static DISCORD_RPC_STATE: Lazy<Mutex<DiscordRpcState>> = Lazy::new(|| {
+    Mutex::new(DiscordRpcState {
+        client: None,
+        generation: tokio::sync::watch::channel(0).0,
+    })
+});
+static DISCORD_RPC_OPERATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn lock_discord_rpc() -> Result<std::sync::MutexGuard<'static, DiscordRpcState>, String> {
+    DISCORD_RPC_STATE
+        .lock()
+        .map_err(|_| "Discord RPC state lock is poisoned".into())
 }
 
 pub(crate) async fn clear_discord_rpc() -> Result<(), String> {
-    let client = get_discord_rpc_client()
-        .lock()
-        .map_err(|_| "Discord RPC state lock is poisoned".to_string())?
-        .take();
-    if let Some(client) = client {
-        client.discord.disconnect().await;
+    let generation = begin_discord_rpc()?;
+    let _operation = DISCORD_RPC_OPERATION.lock().await;
+    let previous = {
+        let mut state = lock_discord_rpc()?;
+        if !matches!(generation.has_changed(), Ok(false)) {
+            return Ok(());
+        }
+        state.client.take()
+    };
+    if let Some(client) = previous {
+        client.close().await;
     }
     Ok(())
 }
 
-pub(crate) async fn replace_discord_rpc(activity_json: String) -> Result<(), String> {
-    clear_discord_rpc().await?;
-    let client = runner::set_activity(activity_json)
-        .await
-        .map_err(|error| format!("Failed to connect Discord RPC: {error}"))?;
-    *get_discord_rpc_client()
-        .lock()
-        .map_err(|_| "Discord RPC state lock is poisoned".to_string())? = Some(client);
-    Ok(())
+fn begin_discord_rpc() -> Result<tokio::sync::watch::Receiver<u64>, String> {
+    let state = lock_discord_rpc()?;
+    state.invalidate();
+    Ok(state.generation.subscribe())
+}
+
+async fn connect_discord_rpc(
+    activity: rpc::ActivityParams,
+    mut generation: tokio::sync::watch::Receiver<u64>,
+    app: &tauri::AppHandle,
+    connection_lost: Option<tokio::sync::watch::Sender<bool>>,
+) -> Result<bool, String> {
+    let _operation = DISCORD_RPC_OPERATION.lock().await;
+    let previous = {
+        let mut state = lock_discord_rpc()?;
+        if !matches!(generation.has_changed(), Ok(false)) {
+            return Ok(false);
+        }
+        let _ = app.emit(
+            "client_connecting",
+            serde_json::json!({"app_id": activity.app_id}),
+        );
+        state.client.take()
+    };
+    if let Some(client) = previous {
+        client.close().await;
+    }
+    let handle = app.clone();
+    let current = generation.clone();
+    let lost = std::sync::Arc::new(AtomicBool::new(false));
+    let lost_before_commit = lost.clone();
+    let Some(client) = rpc::publish(&activity, &mut generation, move || {
+        if let Ok(state) = lock_discord_rpc() {
+            if matches!(current.has_changed(), Ok(false)) {
+                lost_before_commit.store(true, Ordering::Release);
+                if state.client.is_some() {
+                    let _ = handle.emit(
+                        "discord-rpc-lost",
+                        "Discord disconnected. Open Discord again, then stop and restart any activity that is still running.",
+                    );
+                }
+                if let Some(connection_lost) = connection_lost {
+                    connection_lost.send_replace(true);
+                }
+            }
+        }
+    })
+    .await?
+    else {
+        return Ok(false);
+    };
+    {
+        let mut state = lock_discord_rpc()?;
+        if matches!(generation.has_changed(), Ok(false)) {
+            if lost.load(Ordering::Acquire) {
+                return Err(rpc::UNAVAILABLE.into());
+            }
+            state.client = Some(client);
+            let _ = app.emit(
+                "client_connected",
+                serde_json::json!({"app_id": activity.app_id}),
+            );
+            return Ok(true);
+        }
+    }
+    client.close().await;
+    Ok(false)
+}
+
+pub(crate) async fn replace_discord_rpc(
+    activity_json: &str,
+    app: &tauri::AppHandle,
+) -> Result<tokio::sync::watch::Receiver<bool>, String> {
+    let activity = rpc::ActivityParams::parse(activity_json)?;
+    let (disconnected, connection_lost) = tokio::sync::watch::channel(false);
+    if connect_discord_rpc(activity, begin_discord_rpc()?, app, Some(disconnected)).await? {
+        Ok(connection_lost)
+    } else {
+        Err("Discord RPC start was superseded".into())
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn connect_to_discord_rpc(handle: tauri::AppHandle, activity_json: String, action: String) {
+async fn connect_to_discord_rpc(
+    handle: tauri::AppHandle,
+    state: State<'_, AppState>,
+    activity_json: String,
+    action: String,
+) -> Result<(), String> {
     let _ = action;
-    let app = handle.clone();
-
-    let event_connecting = "client_connecting";
-    let event_connected = "client_connected";
-    let event_disconnect = "event_disconnect";
-
-    let activity = runner::parse_activity_json(&activity_json).unwrap();
-
-    let connecting_payload = serde_json::json!({
-        "app_id": activity.app_id,
-    });
-
-    // Clear existing client
-    {
-        let mut client_guard = get_discord_rpc_client().lock().unwrap();
-        client_guard.take();
+    let activity = rpc::ActivityParams::parse(&activity_json)?;
+    let generation = {
+        let _gate = state.lock_activity_start().await?;
+        begin_discord_rpc()?
+    };
+    if connect_discord_rpc(activity, generation, &handle, None).await? {
+        Ok(())
+    } else {
+        Err("Discord RPC start was superseded".into())
     }
-
-    let task = tauri::async_runtime::spawn(async move {
-        handle
-            .emit(event_connecting, connecting_payload)
-            .unwrap_or_else(|e| eprintln!("Failed to emit event: {}", e));
-
-        let client_result = runner::set_activity(activity_json).await;
-
-        match client_result {
-            Ok(client) => {
-                let connected_payload = serde_json::json!({
-                    "app_id": activity.app_id,
-                });
-
-                {
-                    let mut client_guard = get_discord_rpc_client().lock().unwrap();
-                    *client_guard = Some(client);
-                }
-
-                handle
-                    .emit(event_connected, connected_payload)
-                    .unwrap_or_else(|e| {
-                        eprintln!("Failed to emit event: {}", e);
-                    });
-
-                handle.listen(event_disconnect, move |_| {
-                    println!("Disconnecting from Discord RPC inner");
-                    drop(tauri::async_runtime::spawn(async move {
-                        let client_option = {
-                            let mut client_guard = get_discord_rpc_client().lock().unwrap();
-                            client_guard.take()
-                        };
-                        if let Some(client) = client_option {
-                            client.discord.disconnect().await;
-                            println!("Disconnected from Discord RPC inner");
-                        }
-                    }));
-                });
-            }
-            Err(e) => {
-                println!("Failed to set activity: {}", e);
-            }
-        }
-    });
-
-    app.listen(event_disconnect, move |_| {
-        println!("Disconnecting from Discord RPC...");
-        task.abort();
-    });
 }
 
 #[tauri::command]
-async fn disconnect_from_discord_rpc(app: tauri::AppHandle) -> Result<(), String> {
-    // Cancel a connection task that may still be waiting for Discord. Without
-    // this, a stop click immediately after launch could be followed by the
-    // pending task storing a new RPC client and restoring the presence.
-    let _ = app.emit("event_disconnect", ());
-
+async fn disconnect_from_discord_rpc() -> Result<(), String> {
     clear_discord_rpc().await
 }
 
@@ -2037,6 +2203,10 @@ mod explorer_directory_tests {
 
 /// Initialize the platform runtime identity before creating any window.
 pub fn initialize_runtime_identity_and_run() {
+    #[cfg(windows)]
+    if app_update::windows::startup() {
+        return;
+    }
     configure_linux_webkit_runtime();
 
     runtime_identity::initialize();
@@ -2163,6 +2333,11 @@ fn create_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>
 
     let mut builder = WebviewWindowBuilder::from_config(app.handle(), &window_config)?;
 
+    #[cfg(windows)]
+    if app_update::windows::trial_startup() {
+        builder = builder.visible(false);
+    }
+
     if runtime_identity::uses_temporary_runtime() {
         let title = runtime_identity::runtime_window_title();
         builder = builder.title(&title);
@@ -2189,22 +2364,35 @@ pub fn run() {
         .manage(std::sync::Arc::new(
             discord_console::ConsoleManager::default(),
         ))
+        .register_asynchronous_uri_scheme_protocol(
+            "network-media",
+            |_context, request, responder| {
+                tauri::async_runtime::spawn(async move {
+                    responder.respond(network_media::respond(request).await);
+                });
+            },
+        )
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(app_update::Updates::default())
         .manage(AppState {
             client: Mutex::new(None),
             authentication_generation: AuthenticationGeneration::default(),
             authenticated_user: Mutex::new(None),
-            quest_state: Mutex::new(None),
+            quest_state: tokio::sync::Mutex::new(None),
+            pending_update_cdp_cleanup: Mutex::new(Vec::new()),
             manual_cdp_game: tokio::sync::Mutex::new(ManualCdpGameSessionState::default()),
             game_idle: std::sync::Arc::new(game_idle::GameIdleManager::default()),
             simulation_history: std::sync::Arc::new(
                 simulation_history::SimulationHistory::default(),
             ),
             activity_gate: tokio::sync::Mutex::new(()),
+            update_epoch: AtomicU64::new(0),
         })
         .setup(|app| {
+            network::initialize(app.path().app_config_dir()?.join("network.json"));
             {
                 let mut identity = SUPER_PROPERTIES_MANAGER
                     .lock()
@@ -2257,10 +2445,26 @@ pub fn run() {
                 });
             }
 
+            app.listen("event_disconnect", |_| {
+                drop(tauri::async_runtime::spawn(async {
+                    if let Err(error) = clear_discord_rpc().await {
+                        eprintln!("Discord RPC disconnect failed: {error}");
+                    }
+                }));
+            });
             create_main_window(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            network::get_network_settings,
+            network::save_network_settings,
+            network::test_network_connection,
+            network::fetch_global_quest_dataset,
+            network::fetch_github_releases,
+            app_update::check_app_update,
+            app_update::current_app_release,
+            app_update::download_app_update,
+            app_update::install_app_update,
             notifications::get_notification_settings,
             notifications::save_notification_events,
             notifications::set_notification_channel_enabled,
@@ -2285,6 +2489,7 @@ pub fn run() {
             start_play_activity_quest,
             start_cdp_quest,
             stop_quest,
+            is_background_quest_running,
             create_simulated_game,
             run_simulated_game,
             stop_simulated_game,
@@ -2381,6 +2586,9 @@ async fn prepare_app_exit(state: State<'_, AppState>, app: tauri::AppHandle) -> 
 /// alive with the frontend's close guard latched.
 #[tauri::command]
 async fn exit_app_now(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<(), String> {
+    let _exit = APP_INSTALL_OR_EXIT
+        .try_lock()
+        .map_err(|_| "An application update or exit is already in progress")?;
     app.state::<std::sync::Arc<discord_console::ConsoleManager>>()
         .close_all()
         .await;
@@ -2458,8 +2666,11 @@ fn prepare_app_exit_fallback() {
 }
 
 fn take_discord_rpc_client_for_exit() -> Option<rpc::Client> {
-    match get_discord_rpc_client().lock() {
-        Ok(mut guard) => guard.take(),
+    match DISCORD_RPC_STATE.lock() {
+        Ok(mut guard) => {
+            guard.invalidate();
+            guard.client.take()
+        }
         Err(_) => {
             eprintln!("Discord RPC state lock is poisoned during app exit");
             None
@@ -2473,12 +2684,7 @@ async fn cleanup_local_resources_on_exit() {
     }
     game_simulator::cleanup_all_simulated_games();
     if let Some(client) = take_discord_rpc_client_for_exit() {
-        if tokio::time::timeout(APP_EXIT_RPC_DISCONNECT_TIMEOUT, client.discord.disconnect())
-            .await
-            .is_err()
-        {
-            eprintln!("Discord RPC disconnect timed out during app exit");
-        }
+        client.close().await;
     }
     runtime_identity::cleanup_on_exit();
 }
@@ -2488,11 +2694,7 @@ fn cleanup_local_resources_on_exit_sync() {
         return;
     }
     game_simulator::cleanup_all_simulated_games();
-    if let Some(client) = take_discord_rpc_client_for_exit() {
-        tauri::async_runtime::spawn(async move {
-            client.discord.disconnect().await;
-        });
-    }
+    drop(take_discord_rpc_client_for_exit());
     runtime_identity::cleanup_on_exit();
 }
 
@@ -2610,7 +2812,7 @@ struct IpInfo {
 /// Resolve the current public IP's country without exposing the lookup to WebView CORS.
 #[tauri::command]
 async fn get_ip_info() -> Result<IpInfo, String> {
-    const ENDPOINT: &str = "https://my.ippure.com/v1/info";
+    const ENDPOINT: &str = network::IP_ENDPOINT;
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
     logger::log(
@@ -2620,9 +2822,10 @@ async fn get_ip_info() -> Result<IpInfo, String> {
         Some(ENDPOINT),
     );
 
-    let client = reqwest::Client::builder()
-        .timeout(TIMEOUT)
-        .build()
+    static IP_INFO: network::HttpClient = network::HttpClient::new();
+    let client = IP_INFO
+        .get(ENDPOINT, |builder| builder.timeout(TIMEOUT))
+        .await
         .map_err(|error| {
             let message = format!("[IPInfo] failed to create HTTP client: {error}");
             logger::log(
@@ -3232,7 +3435,14 @@ fn find_bundled_cdp_launcher(app_handle: &tauri::AppHandle) -> Result<std::path:
     );
 
     #[cfg(target_os = "windows")]
-    add_windows_cdp_launcher_install_dirs(&mut candidate_dirs);
+    {
+        if let Some(directory) =
+            app_update::windows::original_exe().and_then(std::path::Path::parent)
+        {
+            candidate_dirs.insert(0, directory.to_owned());
+        }
+        add_windows_cdp_launcher_install_dirs(&mut candidate_dirs);
+    }
 
     if let Some(candidate) = find_cdp_launcher_in_dirs(&names, &candidate_dirs) {
         return Ok(candidate);

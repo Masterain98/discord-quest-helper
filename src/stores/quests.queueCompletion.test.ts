@@ -94,6 +94,25 @@ describe('queued quest completion', () => {
     return store
   }
 
+  it('leaves the queue editable and unclaimed when a start races with an update pause', async () => {
+    const store = useQuestsStore()
+    const first = quest('first')
+    store.quests = [first]
+    store.addToQueue(first)
+    store.pauseQueueForUpdate()
+
+    await store.startQueue()
+    expect(store.isQueueRunning).toBe(false)
+    expect(store.startingQuestId).toBeNull()
+    expect(store.queueEditingDisabled).toBe(false)
+    expect(mocks.getQuestsFull).not.toHaveBeenCalled()
+
+    store.resumeActivityStartsAfterUpdate()
+    await store.startQueue()
+    expect(mocks.startVideoQuest).toHaveBeenCalledOnce()
+    expect(store.activeQuestId).toBe('first')
+  })
+
   it('claims a completed queue item before asynchronous cleanup', async () => {
     let releaseHistory!: () => void
     mocks.stopGameSimulationUsage.mockReturnValueOnce(new Promise<void>(resolve => {

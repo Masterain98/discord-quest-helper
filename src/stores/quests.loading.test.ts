@@ -9,6 +9,16 @@ const mocks = vi.hoisted(() => ({
   startVideoQuest: vi.fn(),
   startStreamQuest: vi.fn(),
   startPlayActivityQuest: vi.fn(),
+  createSimulatedGame: vi.fn().mockResolvedValue(undefined),
+  runSimulatedGame: vi.fn(),
+  connectToDiscordRpc: vi.fn(),
+  stopSimulatedGame: vi.fn().mockResolvedValue(undefined),
+  getRunningSimulatedGames: vi.fn(),
+  fetchDetectableGames: vi.fn(),
+  startGameSimulationUsage: vi.fn().mockResolvedValue(true),
+  stopQuest: vi.fn().mockResolvedValue(undefined),
+  stopGameSimulationUsage: vi.fn().mockResolvedValue(undefined),
+  isBackgroundQuestRunning: vi.fn().mockResolvedValue(false),
 }))
 
 vi.mock('@/api/tauri', () => ({
@@ -19,7 +29,11 @@ vi.mock('@/api/tauri', () => ({
   onQuestProgress: vi.fn().mockResolvedValue(() => undefined),
   onQuestComplete: vi.fn().mockResolvedValue(() => undefined),
   onQuestError: vi.fn().mockResolvedValue(() => undefined),
-  startGameSimulationUsage: vi.fn().mockResolvedValue(undefined),
+}))
+
+vi.mock('@tauri-apps/api/event', () => ({
+  emit: vi.fn().mockResolvedValue(undefined),
+  listen: vi.fn().mockResolvedValue(() => undefined),
 }))
 
 function deferred<T>() {
@@ -196,6 +210,146 @@ describe('per-quest startup', () => {
     { name: 'video', mock: mocks.startVideoQuest, start: (store: ReturnType<typeof useQuestsStore>) => store.startVideo('first', 60, 0) },
     { name: 'stream', mock: mocks.startStreamQuest, start: (store: ReturnType<typeof useQuestsStore>) => store.startStream('first', 'stream', 60, 0) },
   ]
+
+  it('does not restore a game quest when the installer confirmed its stop', async () => {
+    const pending = deferred<void>()
+    mocks.startCdpQuest.mockReturnValueOnce(pending.promise)
+    const store = useQuestsStore()
+    store.gameQuestMode = 'cdp'
+    const start = store.startPlay(quest('first'), 60, 0)
+
+    store.pauseQueueForUpdate()
+    store.acknowledgeUpdateCleanup()
+    store.resumeActivityStartsAfterUpdate()
+    pending.resolve()
+    await start
+
+    expect(store.activeQuestId).toBeNull()
+    expect(mocks.startGameSimulationUsage).not.toHaveBeenCalled()
+  })
+
+  it('keeps Stop available when update cleanup times out after a native start', async () => {
+    const pending = deferred<void>()
+    mocks.startCdpQuest.mockReturnValueOnce(pending.promise)
+    mocks.isBackgroundQuestRunning.mockResolvedValueOnce(true)
+    const store = useQuestsStore()
+    store.gameQuestMode = 'cdp'
+    const start = store.startPlay(quest('first'), 60, 0)
+
+    store.pauseQueueForUpdate()
+    pending.resolve()
+    await Promise.resolve()
+    expect(mocks.isBackgroundQuestRunning).not.toHaveBeenCalled()
+    store.resumeActivityStartsAfterUpdate()
+    await start
+
+    expect(mocks.isBackgroundQuestRunning).toHaveBeenCalledExactlyOnceWith('first')
+    expect(store.startingQuestId).toBeNull()
+    expect(store.activeQuestId).toBe('first')
+    expect(mocks.startGameSimulationUsage).toHaveBeenCalledExactlyOnceWith('app', 'Game')
+    expect(await store.stop('current')).toBe(true)
+    expect(mocks.stopQuest).toHaveBeenCalledOnce()
+    expect(store.activeQuestId).toBeNull()
+  })
+
+  it('restores Stop for a simulated process that the installer could not stop', async () => {
+    const launched = deferred<void>()
+    mocks.runSimulatedGame.mockReturnValueOnce(launched.promise)
+    mocks.fetchDetectableGames.mockResolvedValueOnce([
+      { id: 'app', name: 'Game', executables: [{ name: 'bin/Game.exe', os: 'win32' }] },
+    ])
+    mocks.getRunningSimulatedGames.mockResolvedValueOnce(['Game.exe'])
+    const store = useQuestsStore()
+    store.gameQuestMode = 'simulate'
+    store.simulationPath = 'C:\\Games'
+    const start = store.startPlay(quest('first'), 60, 0)
+    await vi.waitFor(() => expect(mocks.runSimulatedGame).toHaveBeenCalledOnce())
+
+    store.pauseQueueForUpdate()
+    launched.resolve()
+    store.resumeActivityStartsAfterUpdate()
+    await start
+
+    expect(store.activeQuestId).toBe('first')
+    expect(mocks.startGameSimulationUsage).toHaveBeenCalledExactlyOnceWith('app', 'Game')
+    expect(await store.stop('current')).toBe(true)
+    expect(mocks.stopSimulatedGame).toHaveBeenCalledExactlyOnceWith('bin/Game.exe')
+  })
+
+  it('keeps the current queue item available for manual retry when Discord is closed', async () => {
+    const store = useQuestsStore()
+    const queued = quest('first')
+    store.gameQuestMode = 'simulate'
+    store.simulationPath = 'C:\\Games'
+    store.questQueue = [queued]
+    mocks.getQuestsFull.mockResolvedValueOnce(response([queued]))
+    mocks.fetchDetectableGames.mockResolvedValueOnce([
+      { id: 'app', name: 'Game', executables: [{ name: 'Game.exe', os: 'win32' }] },
+    ])
+    mocks.runSimulatedGame.mockResolvedValueOnce(undefined)
+    const error = new Error('Open Discord and try starting again.')
+    error.name = 'DiscordRpcUnavailableError'
+    mocks.connectToDiscordRpc.mockRejectedValueOnce(error)
+
+    await store.startQueue()
+
+    expect(store.isQueueRunning).toBe(false)
+    expect(store.queuePauseReason).toBe('discord_rpc_unavailable')
+    expect(store.questQueue.map(item => item.id)).toEqual(['first'])
+    expect(store.error).toBe(error.message)
+    expect(mocks.connectToDiscordRpc).toHaveBeenCalledOnce()
+    expect(mocks.stopSimulatedGame).toHaveBeenCalledWith('Game.exe')
+  })
+
+  it('keeps Stop available while retrying an interrupted ownership check', async () => {
+    const pending = deferred<void>()
+    mocks.startCdpQuest.mockReturnValueOnce(pending.promise)
+    mocks.isBackgroundQuestRunning
+      .mockRejectedValueOnce(new Error('temporary IPC failure'))
+      .mockResolvedValueOnce(true)
+    const store = useQuestsStore()
+    store.gameQuestMode = 'cdp'
+    vi.useFakeTimers()
+    try {
+      const start = store.startPlay(quest('first'), 60, 0)
+      store.pauseQueueForUpdate()
+      pending.resolve()
+      store.resumeActivityStartsAfterUpdate()
+      await start
+      expect(store.activeQuestId).toBe('first')
+      expect(mocks.startGameSimulationUsage).not.toHaveBeenCalled()
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(store.activeQuestId).toBe('first')
+      expect(mocks.startGameSimulationUsage).toHaveBeenCalledExactlyOnceWith('app', 'Game')
+    } finally {
+      store.resetForLogout()
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears the recovered quest if its delayed cancellation finishes without an event', async () => {
+    vi.useFakeTimers()
+    const pending = deferred<void>()
+    mocks.startCdpQuest.mockReturnValueOnce(pending.promise)
+    mocks.isBackgroundQuestRunning.mockResolvedValueOnce(true)
+    const store = useQuestsStore()
+    store.gameQuestMode = 'cdp'
+    try {
+      const start = store.startPlay(quest('first'), 60, 0)
+      store.pauseQueueForUpdate()
+      store.resumeActivityStartsAfterUpdate()
+      pending.resolve()
+      await start
+      expect(store.activeQuestId).toBe('first')
+
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(store.activeQuestId).toBeNull()
+    } finally {
+      store.resetForLogout()
+      vi.useRealTimers()
+    }
+  })
 
   it.each(cases)('keeps the list visible during $name startup and clears only startup on success', async ({ name, mock, start }) => {
     const pending = deferred<void>()
