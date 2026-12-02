@@ -1259,11 +1259,11 @@ const JS_CLEANUP_SPOOF: &str = r#"
                 Array.isArray(game.thirdPartySkus))) return [];
             return raw.map(game => ({ ...game, third_party_skus: game.thirdPartySkus }));
         }
+        let needsObserverSettle = false;
         async function cleanupOne(dqh, name) {
             dqh._spoofActive = false;
             dqh._videoRunning = false;
             dqh.initialized = false;
-            let awaitedObserverRefresh = false;
 
             if (dqh._origDispatch && dqh.FluxDispatcher) {
                 dqh.FluxDispatcher.dispatch = dqh._origDispatch;
@@ -1320,7 +1320,7 @@ const JS_CLEANUP_SPOOF: &str = r#"
                         if (pending && typeof pending.then === "function") await pending.catch(() => {});
                     }
                 } catch(e) {}
-                awaitedObserverRefresh = true;
+                needsObserverSettle = true;
             }
 
             try {
@@ -1374,21 +1374,24 @@ const JS_CLEANUP_SPOOF: &str = r#"
             } catch (e) {
                 try { window[name] = undefined; } catch (e2) {}
             }
-            return awaitedObserverRefresh;
         }
 
         let cleaned = 0;
-        let needsObserverSettle = false;
+        const failures = [];
         for (const name of names) {
             const dqh = window[name];
             if (!isDqhBridge(dqh)) continue;
-            needsObserverSettle = (await cleanupOne(dqh, name)) || needsObserverSettle;
-            cleaned++;
+            try {
+                await cleanupOne(dqh, name);
+                cleaned++;
+            } catch (error) {
+                failures.push(String(error));
+            }
         }
         if (needsObserverSettle) {
             await new Promise(resolve => setTimeout(resolve, 3000));
         }
-        return JSON.stringify({ success: true, cleaned });
+        return JSON.stringify({ success: failures.length === 0, cleaned, error: failures.join("; ") });
     } catch (e) {
         return JSON.stringify({ success: false, error: String(e) });
     }
@@ -4297,7 +4300,7 @@ mod tests {
                         "error":"enrollment lookup failed"}));
                 } else if expression.contains("stopped: true") {
                     "stop"
-                } else if expression.contains("awaitedObserverRefresh") {
+                } else if expression.contains("async function cleanupOne") {
                     "cleanup"
                 } else if expression.contains("let dqhPresent = false") {
                     "verify-cleanup"
@@ -4334,7 +4337,7 @@ mod tests {
             if expression.contains("moduleLoaderPresent:") {
                 return fake_runtime_reply();
             }
-            let step = if expression.contains("awaitedObserverRefresh") {
+            let step = if expression.contains("async function cleanupOne") {
                 "cleanup"
             } else if expression.contains("let dqhPresent = false") {
                 "verify-cleanup"
@@ -4368,7 +4371,7 @@ mod tests {
             let requests = counts.clone();
             let server = FakeQuestCdp::start(move |expression| {
                 let mut counts = requests.lock().unwrap();
-                if expression.contains("awaitedObserverRefresh") {
+                if expression.contains("async function cleanupOne") {
                     counts.0 += 1;
                     fake_script_reply(serde_json::json!({"success":true}))
                 } else if expression.contains("let dqhPresent = false") {
@@ -4504,7 +4507,7 @@ mod tests {
                     );
                 } else if expression.contains("let dqhPresent = false") {
                     requests.lock().unwrap().push("verify-cleanup");
-                } else if expression.contains("awaitedObserverRefresh") {
+                } else if expression.contains("async function cleanupOne") {
                     requests.lock().unwrap().push("cleanup");
                 } else {
                     panic!("unexpected startup or polling expression");

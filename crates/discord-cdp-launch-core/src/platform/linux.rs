@@ -528,11 +528,17 @@ fn proxy_env_missing(upper: &str, lower: &str) -> bool {
 /// requires a resolver rather than a single proxy URL and must not be treated
 /// as if it were a manual endpoint.
 pub fn linux_desktop_proxy_settings() -> Option<LinuxDesktopProxySettings> {
-    linux_desktop_proxy_config().ok()?.0
+    read_linux_desktop_proxy(false).ok()?.0
 }
 
 /// Return the manual proxy settings and whether automatic configuration is enabled.
 pub fn linux_desktop_proxy_config() -> std::io::Result<(Option<LinuxDesktopProxySettings>, bool)> {
+    read_linux_desktop_proxy(true)
+}
+
+fn read_linux_desktop_proxy(
+    strict: bool,
+) -> std::io::Result<(Option<LinuxDesktopProxySettings>, bool)> {
     let mode = match gsettings_string("org.gnome.system.proxy", "mode") {
         Ok(mode) => mode,
         Err(error) if error.kind() == std::io::ErrorKind::Other => {
@@ -554,11 +560,21 @@ pub fn linux_desktop_proxy_config() -> std::io::Result<(Option<LinuxDesktopProxy
         Some(_) => return Err(std::io::ErrorKind::InvalidData.into()),
     }
 
+    let read = |value: std::io::Result<Option<String>>| {
+        if strict {
+            value
+        } else {
+            Ok(value.unwrap_or_default())
+        }
+    };
     let settings = LinuxDesktopProxySettings {
-        http: gsettings_proxy_url("http", "http")?,
-        https: gsettings_proxy_url("https", "http")?,
-        all: gsettings_proxy_url("socks", "socks5")?,
-        no_proxy: gsettings_string_list("org.gnome.system.proxy", "ignore-hosts")?,
+        http: read(gsettings_proxy_url("http", "http"))?,
+        https: read(gsettings_proxy_url("https", "http"))?,
+        all: read(gsettings_proxy_url("socks", "socks5"))?,
+        no_proxy: read(gsettings_string_list(
+            "org.gnome.system.proxy",
+            "ignore-hosts",
+        ))?,
     };
 
     Ok((settings.has_proxy().then_some(settings), false))

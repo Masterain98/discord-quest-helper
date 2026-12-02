@@ -20,7 +20,7 @@ interface UpdateStatus {
     ready: boolean
     can_download: boolean
     auto_download: boolean
-    metered: boolean
+    metered: boolean | null
     error: string | null
 }
 

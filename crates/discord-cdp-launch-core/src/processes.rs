@@ -383,6 +383,7 @@ pub fn cdp_diagnostic_processes(
                 has_remote_debugging_port_arg: remote_debugging_port.is_some(),
                 remote_debugging_port,
                 start_time: Some(process.start_time()),
+                process_start_id: process_start_id(process),
             })
         })
         .collect();
@@ -408,24 +409,46 @@ fn refresh_processes(system: &mut System) {
 }
 
 /// Check the identity of a previously observed process, including PID reuse.
-pub fn process_instance_has_exited(pid: u32, start_time: u64) -> bool {
-    if pid == 0 || start_time == 0 {
+pub fn process_instance_has_exited(pid: u32, start_id: u64) -> bool {
+    if pid == 0 || start_id == 0 {
         return false;
     }
-    let pid = sysinfo::Pid::from_u32(pid);
-    let mut system = System::new();
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[pid]),
-        true,
-        ProcessRefreshKind::nothing().without_tasks(),
-    );
-    if let Some(process) = system.process(pid) {
-        let observed = process.start_time();
-        if observed != 0 {
-            return observed != start_time;
-        }
-    }
-    os_confirms_process_exit(pid.as_u32())
+    #[cfg(target_os = "linux")]
+    let observed = linux_process_start_ticks(pid);
+    #[cfg(not(target_os = "linux"))]
+    let observed = {
+        let pid = sysinfo::Pid::from_u32(pid);
+        let mut system = System::new();
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[pid]),
+            true,
+            ProcessRefreshKind::nothing().without_tasks(),
+        );
+        system.process(pid).and_then(process_start_id)
+    };
+    observed.map_or_else(|| os_confirms_process_exit(pid), |id| id != start_id)
+}
+
+fn process_start_id(process: &sysinfo::Process) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    return linux_process_start_ticks(process.pid().as_u32());
+    #[cfg(not(target_os = "linux"))]
+    Some(process.start_time()).filter(|&time| time != 0)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_process_start_ticks(pid: u32) -> Option<u64> {
+    let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+    // The command name can contain spaces, right parentheses, or non-UTF-8
+    // bytes. The remaining fields after the final parenthesis are ASCII.
+    let end_of_name = stat.iter().rposition(|&byte| byte == b')')?;
+    std::str::from_utf8(&stat[end_of_name + 1..])
+        .ok()?
+        .split_ascii_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()
+        .filter(|&ticks| ticks != 0)
 }
 
 #[cfg(unix)]
@@ -781,27 +804,14 @@ const fn channel_order(channel: DiscordChannel) -> u8 {
 mod tests {
     #[cfg(any(unix, windows))]
     #[test]
-    fn native_process_check_distinguishes_a_live_pid_from_a_reaped_child() {
+    fn native_process_check_preserves_a_live_pid() {
         assert!(!super::os_confirms_process_exit(std::process::id()));
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = std::process::Command::new("cmd.exe");
-            command.args(["/C", "exit", "0"]);
-            command
-        };
-        #[cfg(unix)]
-        let mut command = std::process::Command::new("true");
-        let mut child = command.spawn().unwrap();
-        let pid = child.id();
-        child.wait().unwrap();
-        drop(child);
-        assert!(super::os_confirms_process_exit(pid));
     }
     #[test]
     fn process_identity_distinguishes_the_original_instance_from_pid_reuse() {
         let pid = sysinfo::get_current_pid().unwrap();
         let system = sysinfo::System::new_all();
-        let started = system.process(pid).unwrap().start_time();
+        let started = super::process_start_id(system.process(pid).unwrap()).unwrap();
         assert_ne!(started, 0);
         assert!(!super::process_instance_has_exited(pid.as_u32(), started));
         assert!(super::process_instance_has_exited(

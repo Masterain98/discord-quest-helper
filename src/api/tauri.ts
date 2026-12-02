@@ -215,8 +215,20 @@ export async function setToken(token: string, onProgress?: AuthProgressHandler):
 }
 
 // RPC commands
-export function connectToDiscordRpc(activityJson: string, action: string = 'connect'): Promise<void> {
-  return invoke('connect_to_discord_rpc', { activity_json: activityJson, action })
+class DiscordRpcUnavailableError extends Error {
+  constructor() {
+    super('Discord activity is unavailable. Open Discord and try starting again.')
+    this.name = 'DiscordRpcUnavailableError'
+  }
+}
+
+export async function connectToDiscordRpc(activityJson: string, action: string = 'connect'): Promise<void> {
+  try {
+    await invoke('connect_to_discord_rpc', { activity_json: activityJson, action })
+  } catch (cause) {
+    if (cause === 'discord_rpc_unavailable') throw new DiscordRpcUnavailableError()
+    throw cause
+  }
 }
 
 export async function disconnectFromDiscordRpc(): Promise<void> {

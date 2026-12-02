@@ -14,6 +14,7 @@ use std::{
 };
 
 const SYSTEM_REFRESH: Duration = Duration::from_secs(5);
+const INVALID_SYSTEM_PROXY: &str = "invalid_system_proxy";
 pub(crate) const IP_ENDPOINT: &str = "https://my.ippure.com/v1/info";
 type CommandResult<T> = Result<T, &'static str>;
 
@@ -118,6 +119,7 @@ struct Environment {
     https: Option<String>,
     all: Option<String>,
     no: Option<String>,
+    bypass_simple_hosts: bool,
 }
 
 impl Environment {
@@ -142,6 +144,7 @@ impl Environment {
             https: read("HTTPS_PROXY", "https_proxy"),
             all: read("ALL_PROXY", "all_proxy"),
             no: read("NO_PROXY", "no_proxy"),
+            bypass_simple_hosts: false,
         }
     }
 }
@@ -201,7 +204,12 @@ fn effective_rules(
         https: select(environment.https.as_ref(), desktop.https.as_ref()),
         all: None,
         no: environment.no.clone().or_else(|| desktop.no.clone()),
+        bypass_simple_hosts: environment.no.is_none() && desktop.bypass_simple_hosts,
     }
+}
+
+fn is_simple_host(url: &Url) -> bool {
+    matches!(url.host(), Some(url::Host::Domain(host)) if !host.contains('.'))
 }
 
 fn matcher_for_rules(rules: &Environment) -> Matcher {
@@ -224,6 +232,9 @@ impl SystemProxy {
         platform: CommandResult<(Environment, bool)>,
         mut hasher: DefaultHasher,
     ) -> CommandResult<Self> {
+        if matches!(platform, Err(INVALID_SYSTEM_PROXY)) {
+            return Err(INVALID_SYSTEM_PROXY);
+        }
         let desktop_unavailable = platform.is_err();
         let (desktop, pac_configured) = platform.unwrap_or_default();
         let environment_rules = effective_rules(&environment, &Environment::default(), true);
@@ -287,27 +298,7 @@ fn platform_proxy(hasher: &mut DefaultHasher) -> CommandResult<(Environment, boo
     let auto_detect = settings.get_u32("AutoDetect").unwrap_or(0);
     (&server, &exceptions, &pac_url, enabled, auto_detect).hash(hasher);
     let proxy = if enabled != 0 {
-        let mut rules = Environment::default();
-        if let Some(server) = server {
-            if server.split(';').any(|entry| {
-                entry
-                    .split_once('=')
-                    .is_some_and(|(scheme, _)| matches!(scheme.trim(), "http" | "https" | "socks"))
-            }) {
-                for (scheme, proxy) in server.split(';').filter_map(|entry| entry.split_once('=')) {
-                    match scheme.trim() {
-                        "http" => rules.http = Some(proxy.trim().to_owned()),
-                        "https" => rules.https = Some(proxy.trim().to_owned()),
-                        _ => {}
-                    }
-                }
-            } else {
-                rules.http = Some(server.clone());
-                rules.https = Some(server);
-            }
-        }
-        rules.no = exceptions.map(|value| value.replace(';', ",").replace("*.", ""));
-        rules
+        windows_proxy_settings(server.as_deref(), exceptions.as_deref())?
     } else {
         Environment::default()
     };
@@ -317,6 +308,65 @@ fn platform_proxy(hasher: &mut DefaultHasher) -> CommandResult<(Environment, boo
     ))
 }
 
+#[cfg(any(windows, test))]
+fn windows_proxy_settings(
+    server: Option<&str>,
+    exceptions: Option<&str>,
+) -> CommandResult<Environment> {
+    let mut rules = Environment::default();
+    if let Some(server) = server {
+        if server.contains('=') {
+            for (scheme, proxy) in server.split(';').filter_map(|entry| entry.split_once('=')) {
+                let proxy = proxy.trim();
+                match scheme.trim().to_ascii_lowercase().as_str() {
+                    "http" => rules.http = Some(proxy.to_owned()),
+                    "https" => rules.https = Some(proxy.to_owned()),
+                    "socks" => rules.all = Some(system_socks_proxy(proxy)?),
+                    _ => {}
+                }
+            }
+        } else {
+            rules.http = Some(server.to_owned());
+            rules.https = Some(server.to_owned());
+        }
+    }
+    if let Some(exceptions) = exceptions {
+        let mut bypass = Vec::new();
+        for value in exceptions.split(';').map(str::trim) {
+            if value.eq_ignore_ascii_case("<local>") {
+                rules.bypass_simple_hosts = true;
+            } else if !value.is_empty() {
+                bypass.push(value.strip_prefix("*.").unwrap_or(value));
+            }
+        }
+        rules.no = (!bypass.is_empty()).then(|| bypass.join(","));
+    }
+    Ok(rules)
+}
+
+#[cfg(any(windows, target_os = "macos", test))]
+fn system_socks_proxy(address: &str) -> CommandResult<String> {
+    let mut proxy = if address.contains("://") {
+        Url::parse(address)
+    } else {
+        Url::parse(&format!("socks5h://{address}"))
+    }
+    .map_err(|_| INVALID_SYSTEM_PROXY)?;
+    if !matches!(proxy.scheme(), "socks4" | "socks4a" | "socks5" | "socks5h")
+        || proxy.host().is_none()
+        || proxy.port() == Some(0)
+        || !matches!(proxy.path(), "" | "/")
+        || proxy.query().is_some()
+        || proxy.fragment().is_some()
+    {
+        return Err(INVALID_SYSTEM_PROXY);
+    }
+    proxy
+        .set_port(Some(proxy.port().unwrap_or(1080)))
+        .map_err(|_| INVALID_SYSTEM_PROXY)?;
+    Ok(proxy.into())
+}
+
 #[cfg(target_os = "macos")]
 fn platform_proxy(hasher: &mut DefaultHasher) -> CommandResult<(Environment, bool)> {
     let output = discord_cdp_launch_core::proxy_command_output(
@@ -324,14 +374,14 @@ fn platform_proxy(hasher: &mut DefaultHasher) -> CommandResult<(Environment, boo
     )
     .map_err(|_| "client_error")?;
     output.hash(hasher);
-    Ok(output.as_deref().map_or_else(
-        || (Environment::default(), false),
+    output.as_deref().map_or_else(
+        || Ok((Environment::default(), false)),
         |bytes| macos_proxy_settings(&String::from_utf8_lossy(bytes)),
-    ))
+    )
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn macos_proxy_settings(output: &str) -> (Environment, bool) {
+fn macos_proxy_settings(output: &str) -> CommandResult<(Environment, bool)> {
     let mut entries = std::collections::HashMap::new();
     let mut exceptions = Vec::new();
     let mut depth = 0usize;
@@ -362,28 +412,45 @@ fn macos_proxy_settings(output: &str) -> (Environment, bool) {
         if entries.get(enabled) != Some(&"1") {
             return None;
         }
-        Some(http_proxy_endpoint(
+        Some(proxy_endpoint(
+            "http",
             host,
             entries.get(port).and_then(|port| port.parse().ok()),
         ))
     };
+    let all = if entries.get("SOCKSEnable") == Some(&"1") {
+        let host = entries.get("SOCKSProxy").ok_or(INVALID_SYSTEM_PROXY)?;
+        let port = entries
+            .get("SOCKSPort")
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|port| *port != 0)
+            .ok_or(INVALID_SYSTEM_PROXY)?;
+        Some(system_socks_proxy(&proxy_endpoint(
+            "socks5h",
+            host,
+            Some(port),
+        ))?)
+    } else {
+        None
+    };
     let rules = Environment {
         http: endpoint("HTTPEnable", "HTTPProxy", "HTTPPort"),
         https: endpoint("HTTPSEnable", "HTTPSProxy", "HTTPSPort"),
+        all,
         no: (!exceptions.is_empty()).then(|| exceptions.join(",").replace("*.", "")),
         ..Environment::default()
     };
     let pac = ["ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable"]
         .into_iter()
         .any(|name| entries.get(name) == Some(&"1"));
-    (rules, pac)
+    Ok((rules, pac))
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn http_proxy_endpoint(host: &str, port: Option<u16>) -> String {
+fn proxy_endpoint(scheme: &str, host: &str, port: Option<u16>) -> String {
     let mut url = match host.parse::<std::net::Ipv6Addr>() {
-        Ok(_) => format!("http://[{host}]"),
-        Err(_) => format!("http://{host}"),
+        Ok(_) => format!("{scheme}://[{host}]"),
+        Err(_) => format!("{scheme}://{host}"),
     };
     if let Some(port) = port {
         use std::fmt::Write;
@@ -403,6 +470,7 @@ fn platform_proxy(_: &mut DefaultHasher) -> CommandResult<(Environment, bool)> {
                 https: settings.https,
                 all: settings.all,
                 no: settings.no_proxy,
+                bypass_simple_hosts: false,
             })
             .unwrap_or_default(),
         pac,
@@ -444,6 +512,22 @@ impl Route {
                     // The caller validates the initial destination. A redirect
                     // must not introduce an uncovered destination on this route.
                     builder = builder.redirect(reqwest::redirect::Policy::none());
+                }
+                if rules.bypass_simple_hosts {
+                    let (http, https) = (rules.http.clone(), rules.https.clone());
+                    return Ok(builder.proxy(
+                        Proxy::custom(move |destination| {
+                            if is_simple_host(destination) {
+                                return None;
+                            }
+                            match destination.scheme() {
+                                "http" => http.clone(),
+                                "https" => https.clone(),
+                                _ => None,
+                            }
+                        })
+                        .no_proxy(no_proxy),
+                    ));
                 }
                 if let Some(address) = &rules.http {
                     builder = builder.proxy(
@@ -514,6 +598,14 @@ impl NetworkState {
         self.credentials = None;
         self.system = None;
         self.revision += 1;
+    }
+
+    fn reload_saved_settings(&mut self) {
+        if let Some(path) = &self.path {
+            // Settings are written by atomic replacement. Read on each new
+            // route acquisition so other running copies also drop old credentials.
+            self.update_settings(read_settings(path), None);
+        }
     }
 
     fn update_settings(
@@ -725,6 +817,12 @@ impl NetworkState {
                 .filter(|(_, known)| !known.desktop_unavailable)
                 .map_or(system, |(_, known)| known.clone()),
             Ok(system) => system,
+            Err(INVALID_SYSTEM_PROXY) => {
+                if self.system.take().is_some() {
+                    self.revision += 1;
+                }
+                return Err("client_error");
+            }
             Err(error) => self
                 .system
                 .as_ref()
@@ -758,7 +856,15 @@ impl NetworkState {
         let settings = stored.settings;
         let system = self.system.as_ref().map(|(_, system)| system);
         let discord = match settings.mode {
-            Mode::System => system.as_ref().map(|system| system.discord.clone()),
+            Mode::System => self.settings.as_ref().map(|_| {
+                system.map_or(
+                    RouteStatus {
+                        source: Source::Unavailable,
+                        endpoint: None,
+                    },
+                    |system| system.discord.clone(),
+                )
+            }),
             Mode::Direct => Some(RouteStatus {
                 source: Source::Direct,
                 endpoint: None,
@@ -931,6 +1037,15 @@ impl NetworkState {
 }
 
 fn refresh_route(status_only: bool) -> CommandResult<Option<Route>> {
+    {
+        let mut state = STATE.lock().unwrap();
+        state.reload_saved_settings();
+        if !status_only {
+            if let Some(route) = state.cached_route()? {
+                return Ok(Some(route));
+            }
+        }
+    }
     loop {
         let mode = STATE.lock().unwrap().mode();
         if status_only && mode != Some(Mode::System) {
@@ -968,11 +1083,6 @@ fn refresh_route(status_only: bool) -> CommandResult<Option<Route>> {
 }
 
 async fn active_route() -> CommandResult<Route> {
-    if let Ok(state) = STATE.try_lock() {
-        if let Some(route) = state.cached_route()? {
-            return Ok(route);
-        }
-    }
     tauri::async_runtime::spawn_blocking(|| refresh_route(false))
         .await
         .map_err(|_| "client_error")??
@@ -1067,7 +1177,11 @@ pub(crate) async fn save_network_settings(
 ) -> CommandResult<Status> {
     tauri::async_runtime::spawn_blocking(move || {
         let save = SETTINGS_SAVE.lock().unwrap();
-        let mut snapshot = STATE.lock().unwrap().clone();
+        let mut snapshot = {
+            let mut state = STATE.lock().unwrap();
+            state.reload_saved_settings();
+            state.clone()
+        };
         let publish = |snapshot: &NetworkState| {
             STATE
                 .lock()
@@ -1251,6 +1365,7 @@ mod tests {
             .write_all(format!("{headers}{body}").as_bytes())
             .await
             .unwrap();
+        stream.shutdown().await.unwrap();
     }
 
     #[test]
@@ -1516,6 +1631,7 @@ mod tests {
         assert!(other_handle.try_lock().is_ok());
         drop(other_handle);
         assert_eq!(vault.0.borrow().len(), 1);
+        let previous_route = first.cached_route().unwrap().unwrap();
 
         second
             .save_with_cleanup(settings(Mode::Direct, None), Edit::Remove, &vault, |_| {})
@@ -1525,6 +1641,12 @@ mod tests {
         assert!(saved.credential_ref.is_none());
         assert!(saved.retired_credentials.is_empty());
         assert!(vault.0.borrow().is_empty());
+        first.reload_saved_settings();
+        let route = first.cached_route().unwrap().unwrap();
+        assert!(route.settings.mode == Mode::Direct);
+        assert!(route.credentials.is_none());
+        assert_ne!(route.revision, previous_route.revision);
+        assert!(previous_route.credentials.is_some());
     }
 
     #[test]
@@ -1846,11 +1968,81 @@ mod tests {
   }
 }
 ",
-        );
+        )
+        .unwrap();
         assert_eq!(rules.https.as_deref(), Some("http://[2001:db8::1]:8081"));
         assert!(rules.http.is_none());
         assert_eq!(rules.no.as_deref(), Some("local"));
         assert!(pac);
+    }
+
+    #[test]
+    fn system_socks_handles_windows_and_macos_rules() {
+        let windows = windows_proxy_settings(Some("SOCKS=proxy.example:1081"), None).unwrap();
+        assert_eq!(windows.all.as_deref(), Some("socks5h://proxy.example:1081"));
+        assert!(windows_proxy_settings(Some("socks="), None).is_err());
+
+        let (macos, _) = macos_proxy_settings(
+            "<dictionary> {\nSOCKSEnable : 1\nSOCKSProxy : ::1\nSOCKSPort : 1081\nHTTPEnable : 1\nHTTPProxy : http-proxy\nHTTPPort : 8080\n}",
+        ).unwrap();
+        let rules = effective_rules(&Environment::default(), &macos, false);
+        assert_eq!(rules.http.as_deref(), Some("http://http-proxy:8080"));
+        assert_eq!(rules.https.as_deref(), Some("socks5h://[::1]:1081"));
+        assert!(macos_proxy_settings("<dictionary> {\nSOCKSEnable : 1\n}").is_err());
+    }
+
+    #[tokio::test]
+    async fn windows_local_exception_bypasses_only_single_label_hosts() {
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin_address = origin.local_addr().unwrap();
+        let proxy_address = proxy.local_addr().unwrap().to_string();
+        let desktop = windows_proxy_settings(Some(&proxy_address), Some("<local>")).unwrap();
+        let system = SystemProxy::capture(
+            Environment::default(),
+            Ok((desktop, false)),
+            DefaultHasher::new(),
+        )
+        .unwrap();
+        let route = Route {
+            settings: Settings::default(),
+            credentials: None,
+            system: Some(system),
+            revision: 0,
+        };
+        let client = route
+            .build(no_redirect(
+                Client::builder().resolve("intranet", origin_address),
+            ))
+            .unwrap();
+        let (local, dotted, (origin_headers, _origin_socket), (proxy_headers, _proxy_socket)) = tokio::join!(
+            client
+                .get(format!("http://intranet:{}/hook", origin_address.port()))
+                .send(),
+            client.get("http://intranet.example.com/hook").send(),
+            async {
+                let (mut socket, _) = tokio::time::timeout(Duration::from_secs(3), origin.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let headers = read_headers(&mut socket).await;
+                respond(&mut socket, "origin").await;
+                (headers, socket)
+            },
+            async {
+                let (mut socket, _) = tokio::time::timeout(Duration::from_secs(3), proxy.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let headers = read_headers(&mut socket).await;
+                respond(&mut socket, "proxy").await;
+                (headers, socket)
+            }
+        );
+        assert!(origin_headers.starts_with("GET /hook "));
+        assert!(proxy_headers.starts_with("GET http://intranet.example.com/hook "));
+        assert_eq!(local.unwrap().text().await.unwrap(), "origin");
+        assert_eq!(dotted.unwrap().text().await.unwrap(), "proxy");
     }
 
     #[test]
@@ -1960,6 +2152,10 @@ mod tests {
         let now = Instant::now();
         let mut state = NetworkState::default();
         assert!(state.system_proxy(now, || Err("client_error")).is_err());
+        assert!(matches!(
+            state.status().discord.unwrap().source,
+            Source::Unavailable
+        ));
         let known = SystemProxy {
             fingerprint: 12,
             rules: Environment::default(),

@@ -15,6 +15,7 @@ import { useVersionStore } from '@/stores/version'
 import { useDiscordConsoleStore } from '@/stores/discordConsole'
 import { useToastStore } from '@/stores/toast'
 import { checkCdpStatus } from '@/api/tauri'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { createDiscordConsoleLifecycle } from '@/composables/discordConsoleLifecycle'
 import { consoleFallbackTab, consoleTabEnabled } from '@/utils/discordConsole'
 import { useI18n } from 'vue-i18n'
@@ -54,6 +55,7 @@ const questsStore = useQuestsStore()
 const globalQuestsStore = useGlobalQuestsStore()
 const discordConsole = useDiscordConsoleStore()
 const toastStore = useToastStore()
+let rpcLossListener: Promise<UnlistenFn | undefined> | undefined
 const consoleFeatureEnabled = ref(localStorage.getItem('questHelper_discordConsoleEnabled') === 'true')
 const consoleAvailable = computed(() => consoleTabEnabled(questsStore.gameQuestMode, questsStore.cdpAvailable))
 const consoleEnabled = computed(() => consoleAvailable.value && consoleFeatureEnabled.value)
@@ -201,6 +203,9 @@ function setLanguage(lang: string) {
 }
 
 onMounted(() => {
+  rpcLossListener = listen<string>('discord-rpc-lost', ({ payload }) => {
+    toastStore.warning({ title: 'Discord', description: payload })
+  }).catch(() => undefined)
   globalQuestsStore.initialize()
   consoleMonitor = setInterval(() => { void consoleLifecycle.refresh() }, 5000)
   window.addEventListener('beforeunload', closeConsoleOnUnload)
@@ -224,6 +229,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  void rpcLossListener?.then(unlisten => unlisten?.())
   versionStore.dispose()
   if (consoleMonitor) clearInterval(consoleMonitor)
   window.removeEventListener('beforeunload', closeConsoleOnUnload)

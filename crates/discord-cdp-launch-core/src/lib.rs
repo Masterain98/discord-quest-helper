@@ -93,10 +93,11 @@ pub use platform::linux::{
 pub fn proxy_command_output(
     command: &mut std::process::Command,
 ) -> std::io::Result<Option<Vec<u8>>> {
+    use nix::poll::{poll, PollFd, PollFlags};
     use std::{
-        io::Read,
+        io::{self, Read},
+        os::fd::AsFd,
         process::Stdio,
-        sync::mpsc,
         time::{Duration, Instant},
     };
 
@@ -111,46 +112,50 @@ pub fn proxy_command_output(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let stdout = child.stdout.take().expect("piped stdout");
-    let (send, receive) = mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let result = (|| {
         const MAX_OUTPUT: usize = 64 * 1024;
-        let output = stdout
-            .take((MAX_OUTPUT + 1) as u64)
-            .read_to_end(&mut bytes)
-            .and_then(|_| {
-                if bytes.len() > MAX_OUTPUT {
-                    Err(std::io::ErrorKind::InvalidData.into())
-                } else {
-                    Ok(bytes)
+        let mut bytes = Vec::new();
+        let mut buffer = [0; 4096];
+        let mut eof = false;
+        while Instant::now() < deadline {
+            if let Some(status) = child.try_wait()? {
+                if !status.success() {
+                    return Err(io::Error::other(format!(
+                        "Proxy settings query exited with {status}"
+                    )));
                 }
-            });
-        let _ = send.send(output);
-    });
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => {
-                return receive
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                    .map_err(|_| std::io::ErrorKind::TimedOut)?
-                    .map(Some);
+                if eof {
+                    return Ok(Some(bytes));
+                }
             }
-            Ok(Some(status)) => {
-                return Err(std::io::Error::other(format!(
-                    "Proxy settings query exited with {status}"
-                )));
+            if eof {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
             }
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                return Err(std::io::ErrorKind::TimedOut.into());
+            let mut descriptor = [PollFd::new(stdout.as_fd(), PollFlags::POLLIN)];
+            match poll(&mut descriptor, 10u16) {
+                Ok(0) | Err(nix::errno::Errno::EINTR) => continue,
+                Err(error) => return Err(error.into()),
+                Ok(_) => {}
             }
+            let size = stdout.read(&mut buffer)?;
+            if bytes.len() + size > MAX_OUTPUT {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            bytes.extend_from_slice(&buffer[..size]);
+            eof = size == 0;
         }
+        Err(io::ErrorKind::TimedOut.into())
+    })();
+    drop(stdout);
+    if result.is_err() && !matches!(child.try_wait(), Ok(Some(_))) {
+        let _ = child.kill();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
     }
+    result
 }
 
 #[cfg(all(test, unix))]
@@ -184,5 +189,15 @@ mod proxy_command_tests {
         let error = proxy_command_output(Command::new("/bin/sleep").arg("30")).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn inherited_stdout_does_not_keep_the_proxy_query_waiting() {
+        let start = Instant::now();
+        let error =
+            proxy_command_output(Command::new("/bin/sh").args(["-c", "/bin/sleep 5 & exit 0"]))
+                .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 }

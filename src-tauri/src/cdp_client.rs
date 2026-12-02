@@ -44,14 +44,22 @@ impl QuestCleanupSession {
                 .into_iter()
                 .filter(|process| process.remote_debugging_port == Some(port))
                 .map(|process| {
-                    let started = process.start_time.filter(|value| *value != 0)?;
+                    let started = process.process_start_id?;
                     process.provider_id?;
                     Some((process.pid, started))
                 })
                 .collect::<Option<Vec<_>>>()
                 .unwrap_or_default()
         });
-        let owners = owners.await.unwrap_or_default();
+        let owners = owners
+            .await
+            .map_err(|_| "Could not identify the CDP process")?;
+        if owners.is_empty() {
+            return Err("Could not verify the Discord CDP process. Restart Discord in CDP mode from Discord Quest Helper before starting this quest.".into());
+        }
+        if supported_automation_endpoint(port).await? != endpoint {
+            return Err("The Discord CDP endpoint changed during quest startup. Try again.".into());
+        }
         Ok(Self {
             port,
             endpoint,
@@ -1874,6 +1882,7 @@ mod tests {
             ] {
                 let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
                 let port = listener.local_addr().unwrap().port();
+                let (finished, client_done) = std::sync::mpsc::channel();
                 let server = std::thread::spawn(move || {
                     let (mut stream, _) = listener.accept().unwrap();
                     stream
@@ -1885,14 +1894,14 @@ mod tests {
                     );
                     let body = serde_json::json!({"User-Agent": agent,
                         "webSocketDebuggerUrl":format!("ws://127.0.0.1:{port}/devtools/browser/fixture")}).to_string();
-                    write!(
-                        stream,
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    )
+                    stream.write_all(format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+                    ).as_bytes())
                     .unwrap();
+                    let _ = client_done.recv_timeout(Duration::from_secs(3));
                 });
                 let result = ensure_supported_automation_endpoint(port, owner).await;
+                let _ = finished.send(());
                 server.join().unwrap();
                 let expected_error = expected_error
                     .or((owner == CdpPortOwner::Other).then_some("Unsupported CDP client"));
@@ -1973,6 +1982,7 @@ mod tests {
         for chunked in [false, true] {
             let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let port = listener.local_addr().unwrap().port();
+            let (finished, client_done) = std::sync::mpsc::channel();
             let server = std::thread::spawn(move || {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
@@ -1980,11 +1990,11 @@ mod tests {
                     .unwrap();
                 read_fixture_http_request(&mut stream);
                 if chunked {
-                    write!(stream, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").unwrap();
-                    let body = vec![b' '; CDP_METADATA_MAX_BYTES + 1];
-                    write!(stream, "{:x}\r\n", body.len()).unwrap();
-                    let _ = stream.write_all(&body);
-                    let _ = stream.write_all(b"\r\n0\r\n\r\n");
+                    let size = CDP_METADATA_MAX_BYTES + 1;
+                    let mut response = format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{size:x}\r\n").into_bytes();
+                    response.resize(response.len() + size, b' ');
+                    response.extend_from_slice(b"\r\n0\r\n\r\n");
+                    let _ = stream.write_all(&response);
                 } else {
                     write!(
                         stream,
@@ -1993,8 +2003,10 @@ mod tests {
                     )
                     .unwrap();
                 }
+                let _ = client_done.recv_timeout(Duration::from_secs(3));
             });
             let error = read_browser_metadata(port).await.unwrap_err();
+            let _ = finished.send(());
             server.join().unwrap();
             assert!(error.contains("exceeds"), "{error}");
         }

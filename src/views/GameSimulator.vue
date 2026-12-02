@@ -335,7 +335,16 @@ async function handleRunGame() {
         large_image_text: selectedGame.value.name,
         start_timestamp: Date.now()
       }
-      await connectToDiscordRpc(JSON.stringify(activity), 'connect')
+      try {
+        await connectToDiscordRpc(JSON.stringify(activity), 'connect')
+      } catch (rpcError) {
+        try {
+          await rollbackManualSimulation()
+        } catch (cleanupError) {
+          throw new Error(`${errorMessage(rpcError)} ${errorMessage(cleanupError)}`)
+        }
+        throw rpcError
+      }
       activeRpc.value = true
       try {
         await startGameSimulationUsage(selectedGame.value.id, selectedGame.value.name)

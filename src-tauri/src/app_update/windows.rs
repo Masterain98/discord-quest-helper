@@ -137,10 +137,18 @@ pub(crate) fn trial_startup() -> bool {
     TRIAL.get().is_some()
 }
 
-pub(super) fn trial_committed() -> bool {
-    TRIAL
-        .get()
-        .is_some_and(|stage| regular_file(&stage.join("committed")))
+pub(super) fn trial_accepted() -> bool {
+    PORTABLE_LOCK.get().is_some()
+}
+
+pub(super) fn fail_trial_startup() {
+    if let Some(stage) = TRIAL.get() {
+        if regular_file(&stage.join("committed")) {
+            show_committed_startup_error();
+        } else {
+            let _ = File::create_new(stage.join("cancelled"));
+        }
+    }
 }
 
 pub(super) fn acknowledge_startup() -> io::Result<()> {
@@ -289,32 +297,37 @@ pub(super) fn msi_directory(exe: &Path) -> Option<OsString> {
     None
 }
 
-pub(super) fn network_metered() -> bool {
+pub(super) fn network_metered() -> Option<bool> {
     let initialized = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     if initialized.is_err() && initialized != windows::Win32::Foundation::RPC_E_CHANGED_MODE {
-        return false;
+        return None;
     }
     let metered = (|| {
         let manager: INetworkCostManager =
             unsafe { CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL) }.ok()?;
         let mut cost = 0;
         unsafe { manager.GetCost(&mut cost, std::ptr::null()) }.ok()?;
-        Some(metered_cost(cost))
-    })()
-    .unwrap_or(false);
+        metered_cost(cost)
+    })();
     if initialized.is_ok() {
         unsafe { CoUninitialize() };
     }
     metered
 }
 
-fn metered_cost(cost: u32) -> bool {
+fn metered_cost(cost: u32) -> Option<bool> {
     let metered = NLM_CONNECTION_COST_FIXED.0
         | NLM_CONNECTION_COST_VARIABLE.0
         | NLM_CONNECTION_COST_OVERDATALIMIT.0
         | NLM_CONNECTION_COST_ROAMING.0
         | NLM_CONNECTION_COST_APPROACHINGDATALIMIT.0;
-    cost & metered as u32 != 0
+    if cost & metered as u32 != 0 {
+        Some(true)
+    } else if cost & NLM_CONNECTION_COST_UNRESTRICTED.0 as u32 != 0 {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 fn open_work_directory(exe: &Path) -> io::Result<PathBuf> {
@@ -609,13 +622,17 @@ fn confirm_trial_startup(work: &Path, stage: &Path, exe: &Path) -> io::Result<()
     let mut child = relaunch(exe, Some(stage))?;
     let deadline = Instant::now() + STARTUP_TIMEOUT;
     let result = (|| {
-        while !regular_file(&stage.join("ready")) {
+        loop {
             // The bootstrap exits successfully after spawning the temporary
             // runtime. Only the runtime can acknowledge a mounted UI.
-            if child.try_wait()?.is_some_and(|status| !status.success())
+            if stage.join("cancelled").exists()
+                || child.try_wait()?.is_some_and(|status| !status.success())
                 || Instant::now() >= deadline
             {
                 return Err(io::Error::other("the updated app did not finish starting"));
+            }
+            if regular_file(&stage.join("ready")) {
+                break;
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -799,10 +816,16 @@ mod tests {
 
     #[test]
     fn metered_flags_allow_an_unknown_or_unrestricted_connection() {
-        assert!(!metered_cost(0));
-        assert!(!metered_cost(NLM_CONNECTION_COST_UNRESTRICTED.0 as u32));
-        assert!(metered_cost(NLM_CONNECTION_COST_FIXED.0 as u32));
-        assert!(metered_cost(NLM_CONNECTION_COST_ROAMING.0 as u32 | 1));
+        assert_eq!(metered_cost(0), None);
+        assert_eq!(
+            metered_cost(NLM_CONNECTION_COST_UNRESTRICTED.0 as u32),
+            Some(false)
+        );
+        assert_eq!(metered_cost(NLM_CONNECTION_COST_FIXED.0 as u32), Some(true));
+        assert_eq!(
+            metered_cost(NLM_CONNECTION_COST_ROAMING.0 as u32 | 1),
+            Some(true)
+        );
     }
 
     #[test]

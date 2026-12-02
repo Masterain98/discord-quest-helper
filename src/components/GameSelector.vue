@@ -42,6 +42,7 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 const searchQuery = ref('')
 const refreshing = ref(false)
+const iconRevision = ref(0)
 
 // Limit displayed games to avoid performance issues with large lists
 const DISPLAY_LIMIT = 50
@@ -63,6 +64,7 @@ async function loadGames(force = false) {
   error.value = null
   try {
     games.value = await store.getDetectableGames(force)
+    if (force) iconRevision.value++
   } catch (e) {
     error.value = e as string
   } finally {
@@ -135,6 +137,7 @@ onMounted(async () => {
           <div class="relative w-10 h-10 rounded-md overflow-hidden bg-muted/50 shrink-0">
              <img 
                v-if="game.icon"
+               :key="`${game.icon}:${iconRevision}`"
                :src="networkMediaUrl(`https://cdn.discordapp.com/app-icons/${game.id}/${game.icon}.png?size=64`)"
                loading="lazy"
                class="w-full h-full object-cover"

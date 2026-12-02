@@ -6,6 +6,8 @@ pub struct Client {
     http: Arc<crate::network::HttpClient>,
     #[cfg(test)]
     unavailable: bool,
+    #[cfg(test)]
+    direct: bool,
 }
 
 impl Client {
@@ -13,6 +15,12 @@ impl Client {
         #[cfg(test)]
         if self.unavailable {
             return Err(Code::Network.into());
+        }
+        #[cfg(test)]
+        if self.direct {
+            return configure(reqwest::Client::builder().no_proxy())
+                .build()
+                .map_err(|_| Code::Network.into());
         }
         self.http
             .get(destination, configure)
@@ -24,6 +32,14 @@ impl Client {
     pub(super) fn unavailable() -> Self {
         Self {
             unavailable: true,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn direct() -> Self {
+        Self {
+            direct: true,
             ..Self::default()
         }
     }

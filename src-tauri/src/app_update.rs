@@ -205,17 +205,19 @@ pub(crate) struct Snapshot {
     ready: bool,
     can_download: bool,
     auto_download: bool,
-    metered: bool,
+    metered: Option<bool>,
     error: Option<&'static str>,
 }
 
 impl Pending {
-    fn allows_auto_download(&self, metered: bool) -> bool {
-        self.auto_download && (!metered || self.auto_download_on_metered)
+    fn allows_auto_download(&self, metered: Option<bool>) -> bool {
+        // Keep the user's automatic-download preference when this platform
+        // cannot report a connection cost.
+        self.auto_download && (metered != Some(true) || self.auto_download_on_metered)
     }
 
     fn snapshot(&self) -> Snapshot {
-        let metered = self.candidate.is_some() && network_metered();
+        let metered = self.candidate.and_then(|_| network_metered());
         Snapshot {
             current_version: CURRENT_RELEASE.trim(),
             release: self.release.clone(),
@@ -372,11 +374,11 @@ fn writable_parent(path: &Path) -> bool {
         .is_some_and(|parent| path.exists() && tempfile::tempfile_in(parent).is_ok())
 }
 
-fn network_metered() -> bool {
+fn network_metered() -> Option<bool> {
     #[cfg(windows)]
     return windows::network_metered();
     #[cfg(not(windows))]
-    false
+    None
 }
 
 async fn get_asset(url: &str) -> Result<reqwest::Response> {
@@ -448,20 +450,25 @@ fn candidate(release: &Release, kind: Kind) -> Option<(Kind, u64)> {
 pub(crate) async fn current_app_release(_app: AppHandle) -> Result<&'static str> {
     #[cfg(windows)]
     if windows::trial_startup() {
+        static STARTUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _startup = STARTUP.lock().await;
+        if windows::trial_accepted() {
+            return Ok(CURRENT_RELEASE.trim());
+        }
         let opened = async {
+            let window = _app.get_webview_window("main").ok_or("portable_install")?;
+            window.show().map_err(|_| "portable_install")?;
+            if !window.is_visible().map_err(|_| "portable_install")? {
+                return Err("portable_install");
+            }
             tauri::async_runtime::spawn_blocking(windows::acknowledge_startup)
                 .await
                 .map_err(|_| "portable_install")?
-                .map_err(|_| "portable_install")?;
-            _app.get_webview_window("main")
-                .ok_or("portable_install")?
-                .show()
                 .map_err(|_| "portable_install")
         }
         .await;
-        if opened.is_err() && windows::trial_committed() {
-            let _ =
-                tauri::async_runtime::spawn_blocking(windows::show_committed_startup_error).await;
+        if opened.is_err() {
+            let _ = tauri::async_runtime::spawn_blocking(windows::fail_trial_startup).await;
             _app.exit(1);
         }
         opened?;
@@ -664,6 +671,7 @@ pub(crate) async fn install_app_update(
     state: State<'_, crate::AppState>,
     version: String,
 ) -> Result<()> {
+    let _install = crate::APP_INSTALL_OR_EXIT.try_lock().map_err(|_| "busy")?;
     let mut pending = updates.0.try_lock().map_err(|_| "busy")?;
     let install = installation().ok_or("manual")?;
     let ready = pending
@@ -795,15 +803,16 @@ mod tests {
             auto_download: true,
             ..Pending::default()
         };
-        assert!(pending.allows_auto_download(false));
-        assert!(!pending.allows_auto_download(true));
+        assert!(pending.allows_auto_download(Some(false)));
+        assert!(pending.allows_auto_download(None));
+        assert!(!pending.allows_auto_download(Some(true)));
 
         pending.auto_download_on_metered = true;
-        assert!(pending.allows_auto_download(true));
+        assert!(pending.allows_auto_download(Some(true)));
 
         pending.auto_download = false;
-        assert!(!pending.allows_auto_download(false));
-        assert!(!pending.allows_auto_download(true));
+        assert!(!pending.allows_auto_download(Some(false)));
+        assert!(!pending.allows_auto_download(Some(true)));
     }
 
     #[test]

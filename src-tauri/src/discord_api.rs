@@ -364,13 +364,27 @@ impl DiscordApiClient {
                 Self::configure_http(headers, builder)
             })
             .await;
-        let message = if result.is_ok() {
-            "Connection error, replaced Discord HTTP client"
-        } else {
-            "Connection error, could not replace Discord HTTP client"
-        };
-        log(LogLevel::Warn, LogCategory::Api, message, Some(&reason));
-        result.ok()
+        match result {
+            Ok(client) => {
+                log(
+                    LogLevel::Warn,
+                    LogCategory::Api,
+                    "Connection error, replaced Discord HTTP client",
+                    Some(&reason),
+                );
+                Some(client)
+            }
+            Err(code) => {
+                let detail = format!("{reason} (replacement route: {code})");
+                log(
+                    LogLevel::Warn,
+                    LogCategory::Api,
+                    "Connection error, could not replace Discord HTTP client",
+                    Some(&detail),
+                );
+                None
+            }
+        }
     }
 
     /// Join an error with its sources, like anyhow's `{:#}`.
