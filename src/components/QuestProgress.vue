@@ -765,7 +765,7 @@ const progressBarStyle = computed(() => {
           <span class="break-words">{{ questsStore.error }}</span>
         </div>
         <Button
-          v-if="(questsStore.queuePauseReason === 'refresh_failed' || questsStore.queuePauseReason === 'discord_rpc_unavailable') && questsStore.questQueue.length > 0"
+          v-if="!questsStore.activeQuestId && (questsStore.queuePauseReason === 'refresh_failed' || questsStore.queuePauseReason === 'discord_rpc_unavailable') && questsStore.questQueue.length > 0"
           class="mt-3 w-full"
           :disabled="questsStore.queueEditingDisabled || gameIdleStore.isActive"
           @click="questsStore.startQueue()"

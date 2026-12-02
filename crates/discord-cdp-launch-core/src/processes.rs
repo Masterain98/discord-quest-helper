@@ -383,7 +383,7 @@ pub fn cdp_diagnostic_processes(
                 has_remote_debugging_port_arg: remote_debugging_port.is_some(),
                 remote_debugging_port,
                 start_time: Some(process.start_time()),
-                process_start_id: process_start_id(process),
+                process_start_id: process_start_id(pid.as_u32()),
             })
         })
         .collect();
@@ -413,31 +413,60 @@ pub fn process_instance_has_exited(pid: u32, start_id: u64) -> bool {
     if pid == 0 || start_id == 0 {
         return false;
     }
-    #[cfg(target_os = "linux")]
-    let observed = linux_process_start_ticks(pid);
-    #[cfg(not(target_os = "linux"))]
-    let observed = {
-        let pid = sysinfo::Pid::from_u32(pid);
-        let mut system = System::new();
-        system.refresh_processes_specifics(
-            ProcessesToUpdate::Some(&[pid]),
-            true,
-            ProcessRefreshKind::nothing().without_tasks(),
-        );
-        system.process(pid).and_then(process_start_id)
-    };
+    let observed = process_start_id(pid);
     observed.map_or_else(|| os_confirms_process_exit(pid), |id| id != start_id)
 }
 
-fn process_start_id(process: &sysinfo::Process) -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    return linux_process_start_ticks(process.pid().as_u32());
-    #[cfg(not(target_os = "linux"))]
-    Some(process.start_time()).filter(|&time| time != 0)
+#[cfg(windows)]
+fn process_start_id(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let [mut creation, mut exit, mut kernel, mut user] = [FILETIME::default(); 4];
+    let result =
+        unsafe { GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user) };
+    unsafe { CloseHandle(handle) };
+    (result != 0)
+        .then_some((u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
+        .filter(|&ticks| ticks != 0)
+}
+
+#[cfg(target_os = "macos")]
+fn process_start_id(pid: u32) -> Option<u64> {
+    use nix::libc::{proc_bsdinfo, proc_pidinfo, PROC_PIDTBSDINFO};
+    let mut info = std::mem::MaybeUninit::<proc_bsdinfo>::uninit();
+    let size = std::mem::size_of::<proc_bsdinfo>() as i32;
+    let read = unsafe {
+        proc_pidinfo(
+            i32::try_from(pid).ok()?,
+            PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if read != size {
+        return None;
+    }
+    let info = unsafe { info.assume_init() };
+    info.pbi_start_tvsec
+        .checked_mul(1_000_000)?
+        .checked_add(info.pbi_start_tvusec)
+        .filter(|&micros| micros != 0)
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn process_start_id(_: u32) -> Option<u64> {
+    None
 }
 
 #[cfg(target_os = "linux")]
-fn linux_process_start_ticks(pid: u32) -> Option<u64> {
+fn process_start_id(pid: u32) -> Option<u64> {
     let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
     // The command name can contain spaces, right parentheses, or non-UTF-8
     // bytes. The remaining fields after the final parenthesis are ASCII.
@@ -449,6 +478,37 @@ fn linux_process_start_ticks(pid: u32) -> Option<u64> {
         .parse()
         .ok()
         .filter(|&ticks| ticks != 0)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn linux_process_owns_listener(port: u16, pid: u32) -> bool {
+    let Ok(table) = std::fs::read_to_string("/proc/net/tcp") else {
+        return false;
+    };
+    let listeners: std::collections::HashSet<_> = table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_ascii_whitespace().collect();
+            let (address, local_port) = fields.get(1)?.split_once(':')?;
+            if !matches!(address, "00000000" | "0100007F")
+                || u16::from_str_radix(local_port, 16).ok()? != port
+                || fields.get(3) != Some(&"0A")
+            {
+                return None;
+            }
+            Some(format!("socket:[{}]", fields.get(9)?))
+        })
+        .collect();
+    !listeners.is_empty()
+        && std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|fds| {
+            fds.filter_map(Result::ok).any(|fd| {
+                std::fs::read_link(fd.path())
+                    .ok()
+                    .and_then(|path| path.into_os_string().into_string().ok())
+                    .is_some_and(|target| listeners.contains(&target))
+            })
+        })
 }
 
 #[cfg(unix)]
@@ -810,8 +870,7 @@ mod tests {
     #[test]
     fn process_identity_distinguishes_the_original_instance_from_pid_reuse() {
         let pid = sysinfo::get_current_pid().unwrap();
-        let system = sysinfo::System::new_all();
-        let started = super::process_start_id(system.process(pid).unwrap()).unwrap();
+        let started = super::process_start_id(pid.as_u32()).unwrap();
         assert_ne!(started, 0);
         assert!(!super::process_instance_has_exited(pid.as_u32(), started));
         assert!(super::process_instance_has_exited(

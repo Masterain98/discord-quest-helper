@@ -1079,8 +1079,9 @@ async fn start_play_activity_quest(
     };
     let quest_id_for_state = quest_id.clone();
     let (cancel_tx, cancel_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let task_cleanup = cdp_cleanup.clone();
     let join = tokio::spawn(async move {
-        let result = cdp_client::with_pinned_discord_session(async {
+        let result = cdp_client::with_quest_cleanup_session(task_cleanup.clone(), async {
             if transport == PlayActivityTransport::Cdp {
                 cdp_quest::complete_play_activity_via_cdp(
                     cdp_port,
@@ -1114,13 +1115,10 @@ async fn start_play_activity_quest(
         .await;
 
         if let Err(error) = result {
-            if transport == PlayActivityTransport::Cdp {
-                cdp_quest::cdp_cleanup_after_stop(
-                    cdp_port,
-                    "task failed or target invalidated",
-                    true,
-                )
-                .await;
+            if let Some(session) = &task_cleanup {
+                if let Err(cleanup) = cdp_quest::verify_quest_cleanup_before_update(session).await {
+                    eprintln!("PLAY_ACTIVITY quest cleanup failed: {cleanup}");
+                }
             }
             let _ = app_handle.emit(
                 "quest-error",
@@ -1164,8 +1162,9 @@ async fn start_cdp_quest(
     // Clone the API client for progress polling (play/stream quests)
     let client = state.client.lock().unwrap().clone();
 
+    let task_cleanup = cdp_cleanup.clone();
     let join = tokio::spawn(async move {
-        let result = cdp_client::with_pinned_discord_session(async {
+        let result = cdp_client::with_quest_cleanup_session(task_cleanup.clone(), async {
             match quest_type_clone.as_str() {
                 "play" => {
                     cdp_quest::complete_play_quest_via_cdp(
@@ -1230,8 +1229,11 @@ async fn start_cdp_quest(
         .await;
 
         if let Err(e) = result {
-            cdp_quest::cdp_cleanup_after_stop(cdp_port, "task failed or target invalidated", true)
-                .await;
+            if let Some(session) = &task_cleanup {
+                if let Err(cleanup) = cdp_quest::verify_quest_cleanup_before_update(session).await {
+                    eprintln!("CDP quest cleanup failed: {cleanup}");
+                }
+            }
             let _ = app_handle.emit(
                 "quest-error",
                 cdp_quest::quest_error_payload(&e, "CDP quest failed"),
@@ -1710,11 +1712,16 @@ async fn stop_all_game_simulations_locked(
     };
 
     let rpc_error = clear_discord_rpc().await.err();
-    let history_error = state
-        .simulation_history
-        .finish_active(Some(app))
-        .await
-        .err();
+    let history_error =
+        if idle_error.is_none() && active_work_error.is_none() && process_error.is_none() {
+            state
+                .simulation_history
+                .finish_active(Some(app))
+                .await
+                .err()
+        } else {
+            None
+        };
 
     match idle_error
         .or(active_work_error)
@@ -2014,13 +2021,18 @@ async fn connect_discord_rpc(
     }
     let handle = app.clone();
     let current = generation.clone();
+    let lost = std::sync::Arc::new(AtomicBool::new(false));
+    let lost_before_commit = lost.clone();
     let Some(client) = rpc::publish(&activity, &mut generation, move || {
-        if let Ok(_state) = lock_discord_rpc() {
+        if let Ok(state) = lock_discord_rpc() {
             if matches!(current.has_changed(), Ok(false)) {
-                let _ = handle.emit(
-                    "discord-rpc-lost",
-                    "Discord disconnected. Open Discord again, then stop and restart any activity that is still running.",
-                );
+                lost_before_commit.store(true, Ordering::Release);
+                if state.client.is_some() {
+                    let _ = handle.emit(
+                        "discord-rpc-lost",
+                        "Discord disconnected. Open Discord again, then stop and restart any activity that is still running.",
+                    );
+                }
                 if let Some(connection_lost) = connection_lost {
                     connection_lost.send_replace(true);
                 }
@@ -2034,6 +2046,9 @@ async fn connect_discord_rpc(
     {
         let mut state = lock_discord_rpc()?;
         if matches!(generation.has_changed(), Ok(false)) {
+            if lost.load(Ordering::Acquire) {
+                return Err(rpc::UNAVAILABLE.into());
+            }
             state.client = Some(client);
             let _ = app.emit(
                 "client_connected",

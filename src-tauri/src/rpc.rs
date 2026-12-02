@@ -219,8 +219,8 @@ async fn open_stream() -> io::Result<Stream> {
         for index in 0..10 {
             let name = format!("discord-ipc-{index}");
             for socket in [
-                directory.join(&name),
                 directory.join("app/com.discordapp.Discord").join(&name),
+                directory.join(&name),
             ] {
                 if let Ok(stream) = Stream::connect(socket).await {
                     return Ok(stream);

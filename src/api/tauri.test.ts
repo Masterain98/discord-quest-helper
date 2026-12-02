@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { getCdpDiagnosticSnapshot, getProgramRewards } from './tauri'
+import { connectToDiscordRpc, getCdpDiagnosticSnapshot, getProgramRewards } from './tauri'
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -13,6 +13,13 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(),
 }))
+
+it('maps an unavailable Discord RPC connection to the manual retry error', async () => {
+  mocks.invoke.mockRejectedValueOnce('discord_rpc_unavailable')
+  await expect(connectToDiscordRpc('{}')).rejects.toMatchObject({ name: 'DiscordRpcUnavailableError' })
+  mocks.invoke.mockRejectedValueOnce('unrelated rejection')
+  await expect(connectToDiscordRpc('{}')).rejects.toBe('unrelated rejection')
+})
 
 describe('getProgramRewards', () => {
   beforeEach(() => {

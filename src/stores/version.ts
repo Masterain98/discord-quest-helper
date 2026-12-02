@@ -67,6 +67,7 @@ export const useVersionStore = defineStore('version', () => {
     const showUpdateIndicator = computed(() => hasUpdate.value
         && (!status.value?.auto_download || status.value?.ready || !!updateError.value))
     let timer: ReturnType<typeof setInterval> | undefined
+    let gameStoppedListener: Promise<() => void> | undefined
 
     function applyStatus(next: UpdateStatus) {
         status.value = next
@@ -145,12 +146,16 @@ export const useVersionStore = defineStore('version', () => {
         const quests = useQuestsStore()
         let unlistenCleanup: (() => void) | undefined
         let unlistenQuest: (() => void) | undefined
-        let unlistenGame: (() => void) | undefined
         let unlisten: (() => void) | undefined
         try {
             unlistenCleanup = await listen('app-update-cleanup-started', () => quests.pauseQueueForUpdate())
             unlistenQuest = await listen<string>('app-update-quest-stopped', ({ payload }) => quests.acknowledgeStoppedQuest(payload))
-            unlistenGame = await listen<string>('app-update-game-stopped', ({ payload }) => quests.acknowledgeStoppedQuestGame(payload))
+            gameStoppedListener ??= listen<string>('app-update-game-stopped', ({ payload }) => quests.acknowledgeStoppedQuestGame(payload))
+                .catch(error => {
+                    gameStoppedListener = undefined
+                    throw error
+                })
+            await gameStoppedListener
             unlisten = await listen('app-update-work-stopped', () => quests.acknowledgeUpdateCleanup())
             await invoke('install_app_update', { version })
         } catch (error) {
@@ -162,7 +167,6 @@ export const useVersionStore = defineStore('version', () => {
         } finally {
             unlistenCleanup?.()
             unlistenQuest?.()
-            unlistenGame?.()
             unlisten?.()
             if (!isInstalling.value) quests.resumeActivityStartsAfterUpdate()
         }
@@ -213,6 +217,8 @@ export const useVersionStore = defineStore('version', () => {
     function dispose() {
         clearInterval(timer)
         timer = undefined
+        void gameStoppedListener?.then(unlisten => unlisten()).catch(() => undefined)
+        gameStoppedListener = undefined
     }
 
     return {

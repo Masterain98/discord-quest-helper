@@ -8,6 +8,35 @@ mod linux_environment;
 pub use linux_environment::linux_host_command;
 mod model;
 mod platform;
+#[doc(hidden)]
+pub fn process_owns_ipv4_listener(port: u16, pid: u32) -> bool {
+    #[cfg(windows)]
+    return platform::windows::shutdown::port_owned_by(port, pid);
+    #[cfg(target_os = "linux")]
+    return processes::linux_process_owns_listener(port, pid);
+    #[cfg(target_os = "macos")]
+    return proxy_command_output(std::process::Command::new("/usr/sbin/lsof").args([
+        "-nP",
+        "-t",
+        "-a",
+        "-p",
+        &pid.to_string(),
+        &format!("-i4TCP:{port}"),
+        "-sTCP:LISTEN",
+    ]))
+    .is_ok_and(|output| {
+        output.is_some_and(|bytes| {
+            String::from_utf8_lossy(&bytes)
+                .lines()
+                .any(|line| line.trim().parse() == Ok(pid))
+        })
+    });
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (port, pid);
+        false
+    }
+}
 mod processes;
 mod provider;
 mod runtime;

@@ -1919,6 +1919,8 @@ async fn cdp_cleanup(
     session: Option<&cdp_client::QuestCleanupSession>,
 ) -> Result<()> {
     use crate::logger::{log, LogCategory, LogLevel};
+    let captured = cdp_client::task_cleanup_session();
+    let session = session.or(captured.as_ref());
 
     let max_attempts = max_attempts.max(1);
     let cleanup_js = with_bridge(JS_CLEANUP_SPOOF);

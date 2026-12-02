@@ -515,19 +515,18 @@ impl Route {
                 }
                 if rules.bypass_simple_hosts {
                     let (http, https) = (rules.http.clone(), rules.https.clone());
-                    return Ok(builder.proxy(
-                        Proxy::custom(move |destination| {
-                            if is_simple_host(destination) {
-                                return None;
-                            }
-                            match destination.scheme() {
-                                "http" => http.clone(),
-                                "https" => https.clone(),
-                                _ => None,
-                            }
-                        })
-                        .no_proxy(no_proxy),
-                    ));
+                    let matcher = matcher_for_rules(rules);
+                    return Ok(builder.proxy(Proxy::custom(move |destination| {
+                        if is_simple_host(destination) {
+                            return None;
+                        }
+                        matcher.intercept(&destination.as_str().parse().ok()?)?;
+                        match destination.scheme() {
+                            "http" => http.clone(),
+                            "https" => https.clone(),
+                            _ => None,
+                        }
+                    })));
                 }
                 if let Some(address) = &rules.http {
                     builder = builder.proxy(
@@ -1997,7 +1996,11 @@ mod tests {
         let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin_address = origin.local_addr().unwrap();
         let proxy_address = proxy.local_addr().unwrap().to_string();
-        let desktop = windows_proxy_settings(Some(&proxy_address), Some("<local>")).unwrap();
+        let desktop = windows_proxy_settings(
+            Some(&proxy_address),
+            Some("<local>;*.corp.example;127.0.0.1"),
+        )
+        .unwrap();
         let system = SystemProxy::capture(
             Environment::default(),
             Ok((desktop, false)),
@@ -2012,7 +2015,9 @@ mod tests {
         };
         let client = route
             .build(no_redirect(
-                Client::builder().resolve("intranet", origin_address),
+                Client::builder()
+                    .resolve("intranet", origin_address)
+                    .resolve("alerts.corp.example", origin_address),
             ))
             .unwrap();
         let (local, dotted, (origin_headers, _origin_socket), (proxy_headers, _proxy_socket)) = tokio::join!(
@@ -2043,6 +2048,25 @@ mod tests {
         assert!(proxy_headers.starts_with("GET http://intranet.example.com/hook "));
         assert_eq!(local.unwrap().text().await.unwrap(), "origin");
         assert_eq!(dotted.unwrap().text().await.unwrap(), "proxy");
+        for host in ["alerts.corp.example", "127.0.0.1"] {
+            let (result, (headers, _socket)) = tokio::join!(
+                client
+                    .get(format!("http://{host}:{}/hook", origin_address.port()))
+                    .send(),
+                async {
+                    let (mut socket, _) =
+                        tokio::time::timeout(Duration::from_secs(3), origin.accept())
+                            .await
+                            .unwrap()
+                            .unwrap();
+                    let headers = read_headers(&mut socket).await;
+                    respond(&mut socket, "origin").await;
+                    (headers, socket)
+                }
+            );
+            assert!(headers.starts_with("GET /hook "));
+            assert_eq!(result.unwrap().text().await.unwrap(), "origin");
+        }
     }
 
     #[test]

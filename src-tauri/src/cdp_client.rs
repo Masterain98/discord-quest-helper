@@ -43,6 +43,9 @@ impl QuestCleanupSession {
             discord_cdp_launch_core::cdp_diagnostic_processes(&[], None, port)
                 .into_iter()
                 .filter(|process| process.remote_debugging_port == Some(port))
+                .filter(|process| {
+                    discord_cdp_launch_core::process_owns_ipv4_listener(port, process.pid)
+                })
                 .map(|process| {
                     let started = process.process_start_id?;
                     process.provider_id?;
@@ -54,8 +57,8 @@ impl QuestCleanupSession {
         let owners = owners
             .await
             .map_err(|_| "Could not identify the CDP process")?;
-        if owners.is_empty() {
-            return Err("Could not verify the Discord CDP process. Restart Discord in CDP mode from Discord Quest Helper before starting this quest.".into());
+        if owners.len() != 1 {
+            return Err("Could not identify a single Discord CDP process. Close extra Discord clients and restart in CDP mode before starting this quest.".into());
         }
         if supported_automation_endpoint(port).await? != endpoint {
             return Err("The Discord CDP endpoint changed during quest startup. Try again.".into());
@@ -378,6 +381,38 @@ struct BoundDiscordTarget {
 tokio::task_local! {
     static TASK_TARGET: std::cell::RefCell<Option<BoundDiscordTarget>>;
     static TASK_DOCUMENTS: std::cell::RefCell<std::collections::HashMap<String, String>>;
+    static TASK_CLEANUP_SESSION: QuestCleanupSession;
+}
+
+pub(crate) fn task_cleanup_session() -> Option<QuestCleanupSession> {
+    TASK_CLEANUP_SESSION.try_with(Clone::clone).ok()
+}
+
+pub(crate) async fn with_quest_cleanup_session<T>(
+    session: Option<QuestCleanupSession>,
+    future: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some(session) = session else {
+        return future.await;
+    };
+    let expected = session.clone();
+    TASK_CLEANUP_SESSION
+        .scope(
+            session,
+            with_pinned_discord_session(async move {
+                if !expected.is_original_endpoint().await {
+                    anyhow::bail!("cdp_target_invalidated: captured Discord endpoint changed");
+                }
+                pin_discord_target(expected.port).await?;
+                if !expected.is_original_endpoint().await {
+                    anyhow::bail!(
+                        "cdp_target_invalidated: browser changed while binding the quest renderer"
+                    );
+                }
+                future.await
+            }),
+        )
+        .await
 }
 
 pub async fn with_pinned_discord_session<T, F: std::future::Future<Output = Result<T>>>(
