@@ -204,6 +204,36 @@ async fn open_stream() -> io::Result<Stream> {
     ))
 }
 
+#[cfg(unix)]
+async fn open_stream() -> io::Result<Stream> {
+    use std::path::PathBuf;
+
+    let mut directories: Vec<PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .collect();
+    directories.push(PathBuf::from("/tmp"));
+    for directory in directories {
+        for index in 0..10 {
+            let name = format!("discord-ipc-{index}");
+            for socket in [
+                directory.join(&name),
+                directory.join("app/com.discordapp.Discord").join(&name),
+            ] {
+                if let Ok(stream) = Stream::connect(socket).await {
+                    return Ok(stream);
+                }
+            }
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "Discord IPC socket is unavailable",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,34 +295,4 @@ mod tests {
         let result = publish_activity(&mut client, &activity).await;
         assert!(result.is_err());
     }
-}
-
-#[cfg(unix)]
-async fn open_stream() -> io::Result<Stream> {
-    use std::path::PathBuf;
-
-    let mut directories: Vec<PathBuf> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
-        .into_iter()
-        .filter_map(std::env::var_os)
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .collect();
-    directories.push(PathBuf::from("/tmp"));
-    for directory in directories {
-        for index in 0..10 {
-            let name = format!("discord-ipc-{index}");
-            for socket in [
-                directory.join(&name),
-                directory.join("app/com.discordapp.Discord").join(&name),
-            ] {
-                if let Ok(stream) = Stream::connect(socket).await {
-                    return Ok(stream);
-                }
-            }
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::NotFound,
-        "Discord IPC socket is unavailable",
-    ))
 }
