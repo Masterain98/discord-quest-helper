@@ -14,6 +14,9 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 use url::Url;
 use zeroize::Zeroizing;
 
+mod diagnostics;
+use self::diagnostics::{classify_automation_runtime, PreflightFailure};
+
 /// Default CDP debugging port
 pub use discord_cdp_launch_core::DEFAULT_CDP_PORT;
 
@@ -109,7 +112,7 @@ async fn supported_automation_endpoint(port: u16) -> Result<AutomationEndpointId
         discord_cdp_launch_core::inspect_cdp_port_owner(port)
     })
     .await
-    .map_err(|_| "Could not identify the CDP client".to_string())?;
+    .map_err(|_| PreflightFailure::OwnerInspectionFailed.to_string())?;
     ensure_supported_automation_endpoint(port, owner).await
 }
 
@@ -121,27 +124,14 @@ async fn ensure_supported_automation_endpoint(
     // A port argument is not proof that the process owns the listening socket:
     // Discord and an unsupported wrapper can both request the same port. Always
     // identify the responding endpoint, including for recognized process names.
-    let metadata = read_browser_metadata(port).await?;
+    let metadata = read_browser_metadata(port)
+        .await
+        .map_err(|reason| reason.to_string())?;
     let agent = metadata["User-Agent"].as_str().unwrap_or_default();
-    let products: Vec<_> = agent
-        .split_ascii_whitespace()
-        .filter_map(|token| {
-            token
-                .split_once('/')
-                .map(|(name, _)| name.to_ascii_lowercase())
-        })
-        .collect();
-    if products.iter().any(|name| name == "equibop") {
-        return Err(format!("Equibop is not currently supported for CDP quest automation (port {port}). Use official Discord or Vesktop. No quest code was injected."));
-    }
-    if owner != CdpPortOwner::Other
-        && products
-            .iter()
-            .any(|name| name == "discord" || name == "vesktop")
-    {
-        return endpoint_identity(&metadata);
-    }
-    Err(format!("Unsupported CDP client on port {port}. Quest automation supports official Discord and Vesktop. This client could not be identified; no quest code was injected."))
+    let client = classify_automation_runtime(agent, owner == CdpPortOwner::Other)
+        .map_err(|reason| reason.to_string())?;
+    endpoint_identity(&metadata)
+        .map_err(|_| PreflightFailure::MissingEndpointIdentity(client).to_string())
 }
 
 fn endpoint_identity(metadata: &serde_json::Value) -> Result<AutomationEndpointIdentity, String> {
@@ -157,40 +147,42 @@ fn endpoint_identity(metadata: &serde_json::Value) -> Result<AutomationEndpointI
 
 const CDP_METADATA_MAX_BYTES: usize = 64 * 1024;
 
-async fn read_browser_metadata(port: u16) -> Result<serde_json::Value, String> {
+async fn read_browser_metadata(port: u16) -> Result<serde_json::Value, PreflightFailure> {
     let mut response = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(2))
         .build()
-        .map_err(|e| format!("Could not inspect CDP client: {e}"))?
+        .map_err(|_| PreflightFailure::MetadataProbeSetupFailed)?
         .get(format!("http://127.0.0.1:{port}/json/version"))
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| format!("Could not identify the client on CDP port {port}. Make sure Discord or Vesktop is running with CDP enabled."))?;
-    let oversized =
-        || format!("CDP client metadata exceeds the {CDP_METADATA_MAX_BYTES}-byte limit");
+        .map_err(|_| PreflightFailure::MetadataUnavailable)?;
     if response
         .content_length()
         .is_some_and(|size| size > CDP_METADATA_MAX_BYTES as u64)
     {
-        return Err(oversized());
+        return Err(PreflightFailure::MetadataTooLarge);
     }
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|e| format!("Could not read CDP client metadata: {e}"))?
+        .map_err(|_| PreflightFailure::MetadataReadFailed)?
     {
         if chunk.len() > CDP_METADATA_MAX_BYTES - body.len() {
-            return Err(oversized());
+            return Err(PreflightFailure::MetadataTooLarge);
         }
         body.extend_from_slice(&chunk);
     }
-    serde_json::from_slice(&body).map_err(|_| {
-        format!("Invalid CDP client information on port {port}. Use official Discord or Vesktop.")
-    })
+    // Reject non-object responses without rendering raw metadata or parse errors.
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&body).map_err(|_| PreflightFailure::MetadataInvalid)?;
+    if !metadata.is_object() {
+        return Err(PreflightFailure::MetadataInvalid);
+    }
+    Ok(metadata)
 }
 
 /// SuperProperties result obtained via CDP
@@ -2043,7 +2035,7 @@ mod tests {
             let error = read_browser_metadata(port).await.unwrap_err();
             let _ = finished.send(());
             server.join().unwrap();
-            assert!(error.contains("exceeds"), "{error}");
+            assert_eq!(error, PreflightFailure::MetadataTooLarge);
         }
     }
 
