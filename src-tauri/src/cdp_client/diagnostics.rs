@@ -1,9 +1,11 @@
+use discord_cdp_launch_core::CdpPortOwner;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RecognizedClient {
     Discord,
     Vesktop,
+    Equibop,
 }
 
 impl RecognizedClient {
@@ -11,6 +13,7 @@ impl RecognizedClient {
         match self {
             Self::Discord => "Discord",
             Self::Vesktop => "Vesktop",
+            Self::Equibop => "Equibop",
         }
     }
 }
@@ -56,7 +59,7 @@ pub(super) enum PreflightFailure {
     MetadataReadFailed,
     MetadataTooLarge,
     MetadataInvalid,
-    UnsupportedEquibop(Option<ReportedVersion>),
+    UnverifiedEquibop(Option<ReportedVersion>),
     UnrecognizedRuntime,
     UnverifiedOwner(RecognizedClient),
     MissingEndpointIdentity(RecognizedClient),
@@ -102,11 +105,11 @@ impl fmt::Display for PreflightFailure {
                 "The desktop client returned an invalid status response.",
                 check_selection,
             ),
-            Self::UnsupportedEquibop(_) => (
-                "CDP_EQUIBOP_UNSUPPORTED",
-                "client_compatibility",
-                "Equibop is not currently supported for CDP quest automation.",
-                "This mode is unavailable for Equibop. Include the client version if reporting a compatibility issue.",
+            Self::UnverifiedEquibop(_) => (
+                "CDP_OWNER_UNVERIFIED",
+                "client_identification",
+                "The Equibop CDP listener could not be verified.",
+                "Use an Equibop client running with CDP enabled on Windows.",
             ),
             Self::UnrecognizedRuntime => (
                 "CDP_RUNTIME_UNRECOGNIZED",
@@ -128,7 +131,7 @@ impl fmt::Display for PreflightFailure {
             ),
         };
         let client = match self {
-            Self::UnsupportedEquibop(_) => "Equibop",
+            Self::UnverifiedEquibop(_) => "Equibop",
             Self::UnverifiedOwner(client) | Self::MissingEndpointIdentity(client) => client.label(),
             _ => "Unknown",
         };
@@ -137,7 +140,7 @@ impl fmt::Display for PreflightFailure {
             f,
             "{message} [code={code}; stage={stage}; reported_client={client}"
         )?;
-        if let Self::UnsupportedEquibop(Some(version)) = self {
+        if let Self::UnverifiedEquibop(Some(version)) = self {
             write!(f, "; reported_version={version}")?;
         }
         write!(f, "]. No quest code was injected. {next_step}")
@@ -150,20 +153,23 @@ fn products(agent: &str) -> impl Iterator<Item = (&str, &str)> {
         .filter_map(|token| token.split_once('/'))
 }
 
-// Preserve the existing fail-closed preflight decisions. In particular, a
-// reported Equibop version is a diagnostic detail, never an authorization signal.
 pub(super) fn classify_automation_runtime(
     agent: &str,
-    owner_conflicts: bool,
+    owner: CdpPortOwner,
 ) -> Result<RecognizedClient, PreflightFailure> {
     let mut equibop = products(agent).filter(|(name, _)| name.eq_ignore_ascii_case("equibop"));
     if let Some((_, value)) = equibop.next() {
-        let version = if equibop.next().is_none() {
+        let single_product = equibop.next().is_none();
+        // Client capabilities are checked in the renderer for each operation.
+        if owner == CdpPortOwner::Equibop && single_product {
+            return Ok(RecognizedClient::Equibop);
+        }
+        let version = if single_product {
             ReportedVersion::parse(value)
         } else {
             None
         };
-        return Err(PreflightFailure::UnsupportedEquibop(version));
+        return Err(PreflightFailure::UnverifiedEquibop(version));
     }
 
     let client = products(agent)
@@ -177,7 +183,7 @@ pub(super) fn classify_automation_runtime(
             }
         })
         .ok_or(PreflightFailure::UnrecognizedRuntime)?;
-    if owner_conflicts {
+    if matches!(owner, CdpPortOwner::Other | CdpPortOwner::Equibop) {
         return Err(PreflightFailure::UnverifiedOwner(client));
     }
     Ok(client)
@@ -188,7 +194,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn classifies_equibop_as_unsupported_without_considering_version_or_owner() {
+    fn equibop_requires_an_os_verified_listener_and_a_matching_product() {
         for (fixture, version) in [
             ("Equibop/3.3.2", Some(ReportedVersion(3, 3, 2))),
             ("eQUiBoP/3.3.6", Some(ReportedVersion(3, 3, 6))),
@@ -201,13 +207,30 @@ mod tests {
             ),
             ("Equibop/3.3.3 Equibop/3.3.6", None),
         ] {
-            for owner_conflicts in [false, true] {
+            for owner in [
+                CdpPortOwner::None,
+                CdpPortOwner::Official,
+                CdpPortOwner::Vesktop,
+                CdpPortOwner::Other,
+            ] {
                 assert_eq!(
-                    classify_automation_runtime(fixture, owner_conflicts),
-                    Err(PreflightFailure::UnsupportedEquibop(version)),
+                    classify_automation_runtime(fixture, owner),
+                    Err(PreflightFailure::UnverifiedEquibop(version)),
                 );
             }
         }
+        assert_eq!(
+            classify_automation_runtime("eQUiBoP/3.3.6", CdpPortOwner::Equibop),
+            Ok(RecognizedClient::Equibop),
+        );
+        assert_eq!(
+            classify_automation_runtime("Equibop/3.3.6 Equibop/3.3.2", CdpPortOwner::Equibop),
+            Err(PreflightFailure::UnverifiedEquibop(None)),
+        );
+        assert_eq!(
+            classify_automation_runtime("Vesktop/1.6.0", CdpPortOwner::Equibop),
+            Err(PreflightFailure::UnverifiedOwner(RecognizedClient::Vesktop)),
+        );
     }
 
     #[test]
@@ -240,39 +263,45 @@ mod tests {
             "Outer/1 d\u{0130}scord/2",
         ] {
             for owner_conflicts in [false, true] {
+                let owner = if owner_conflicts {
+                    CdpPortOwner::Other
+                } else {
+                    CdpPortOwner::None
+                };
                 assert_eq!(
-                    classify_automation_runtime(fixture, owner_conflicts).is_ok(),
+                    classify_automation_runtime(fixture, owner).is_ok(),
                     allowed_before(fixture, owner_conflicts),
                     "{fixture}; owner_conflicts={owner_conflicts}",
                 );
             }
         }
         assert_eq!(
-            classify_automation_runtime("Discord/0.0.100", false),
+            classify_automation_runtime("Discord/0.0.100", CdpPortOwner::None),
             Ok(RecognizedClient::Discord)
         );
         assert_eq!(
-            classify_automation_runtime("Vesktop/1.6.0", false),
+            classify_automation_runtime("Vesktop/1.6.0", CdpPortOwner::Vesktop),
             Ok(RecognizedClient::Vesktop)
         );
         assert_eq!(
-            classify_automation_runtime("Discord/0.0.100", true),
+            classify_automation_runtime("Discord/0.0.100", CdpPortOwner::Other),
             Err(PreflightFailure::UnverifiedOwner(RecognizedClient::Discord))
         );
         assert_eq!(
-            classify_automation_runtime("Firefox/1.0", false),
+            classify_automation_runtime("Firefox/1.0", CdpPortOwner::None),
             Err(PreflightFailure::UnrecognizedRuntime)
         );
     }
 
     #[test]
     fn diagnostic_only_includes_fixed_fields_and_bounded_reported_version() {
-        let reported = classify_automation_runtime("Equibop/3.3.6 Other/untrusted", false)
-            .unwrap_err()
-            .to_string();
+        let reported =
+            classify_automation_runtime("Equibop/3.3.6 Other/untrusted", CdpPortOwner::Other)
+                .unwrap_err()
+                .to_string();
         for expected in [
-            "code=CDP_EQUIBOP_UNSUPPORTED",
-            "stage=client_compatibility",
+            "code=CDP_OWNER_UNVERIFIED",
+            "stage=client_identification",
             "reported_client=Equibop",
             "reported_version=3.3.6",
             "No quest code was injected.",
@@ -291,15 +320,15 @@ mod tests {
             "Equibop/3.3.\u{FF16}",
             "Equibop/+3.3.6",
         ] {
-            let rendered = classify_automation_runtime(fixture, false)
+            let rendered = classify_automation_runtime(fixture, CdpPortOwner::Other)
                 .unwrap_err()
                 .to_string();
             assert_eq!(
                 rendered,
-                PreflightFailure::UnsupportedEquibop(None).to_string()
+                PreflightFailure::UnverifiedEquibop(None).to_string()
             );
         }
-        let unknown = classify_automation_runtime("user@example.invalid/x", false)
+        let unknown = classify_automation_runtime("user@example.invalid/x", CdpPortOwner::None)
             .unwrap_err()
             .to_string();
         assert!(unknown.contains("code=CDP_RUNTIME_UNRECOGNIZED"));

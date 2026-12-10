@@ -20,8 +20,7 @@ use self::diagnostics::{classify_automation_runtime, PreflightFailure};
 /// Default CDP debugging port
 pub use discord_cdp_launch_core::DEFAULT_CDP_PORT;
 
-/// Gate automation separately from read-only CDP connectivity. Discord's web
-/// modules also exist inside unsupported wrappers such as Equibop.
+/// Check the client identity before the operation checks its renderer capabilities.
 pub async fn ensure_supported_automation_client(port: u16) -> Result<(), String> {
     supported_automation_endpoint(port).await.map(|_| ())
 }
@@ -43,9 +42,13 @@ impl QuestCleanupSession {
     pub(crate) async fn capture(port: u16) -> Result<Self, String> {
         let endpoint = supported_automation_endpoint(port).await?;
         let owners = tauri::async_runtime::spawn_blocking(move || {
+            let equibop = discord_cdp_launch_core::ProviderId::equibop();
             discord_cdp_launch_core::cdp_diagnostic_processes(&[], None, port)
                 .into_iter()
-                .filter(|process| process.remote_debugging_port == Some(port))
+                .filter(|process| {
+                    process.remote_debugging_port == Some(port)
+                        || process.provider_id.as_ref() == Some(&equibop)
+                })
                 .filter(|process| {
                     discord_cdp_launch_core::process_owns_ipv4_listener(port, process.pid)
                 })
@@ -108,29 +111,24 @@ impl QuestCleanupSession {
 }
 
 async fn supported_automation_endpoint(port: u16) -> Result<AutomationEndpointIdentity, String> {
+    let metadata = read_browser_metadata(port)
+        .await
+        .map_err(|reason| reason.to_string())?;
     let owner = tauri::async_runtime::spawn_blocking(move || {
         discord_cdp_launch_core::inspect_cdp_port_owner(port)
     })
     .await
     .map_err(|_| PreflightFailure::OwnerInspectionFailed.to_string())?;
-    ensure_supported_automation_endpoint(port, owner).await
+    ensure_supported_automation_endpoint(&metadata, owner)
 }
 
-async fn ensure_supported_automation_endpoint(
-    port: u16,
+fn ensure_supported_automation_endpoint(
+    metadata: &serde_json::Value,
     owner: discord_cdp_launch_core::CdpPortOwner,
 ) -> Result<AutomationEndpointIdentity, String> {
-    use discord_cdp_launch_core::CdpPortOwner;
-    // A port argument is not proof that the process owns the listening socket:
-    // Discord and an unsupported wrapper can both request the same port. Always
-    // identify the responding endpoint, including for recognized process names.
-    let metadata = read_browser_metadata(port)
-        .await
-        .map_err(|reason| reason.to_string())?;
     let agent = metadata["User-Agent"].as_str().unwrap_or_default();
-    let client = classify_automation_runtime(agent, owner == CdpPortOwner::Other)
-        .map_err(|reason| reason.to_string())?;
-    endpoint_identity(&metadata)
+    let client = classify_automation_runtime(agent, owner).map_err(|reason| reason.to_string())?;
+    endpoint_identity(metadata)
         .map_err(|_| PreflightFailure::MissingEndpointIdentity(client).to_string())
 }
 
@@ -1887,25 +1885,34 @@ mod tests {
     async fn automation_preflight_identifies_wrappers_without_renderer_injection() {
         use discord_cdp_launch_core::CdpPortOwner;
         use std::io::Write;
-        // Recognized port arguments must not bypass metadata from an Equibop
-        // endpoint; an explicitly ambiguous owner must remain unsupported.
+        // A matching browser product and OS-verified owner are both needed
+        // for Equibop. Only the browser metadata endpoint is contacted.
         for owner in [
             CdpPortOwner::None,
             CdpPortOwner::Official,
             CdpPortOwner::Vesktop,
+            CdpPortOwner::Equibop,
             CdpPortOwner::Other,
         ] {
             for (agent, expected_error) in [
                 (
-                    "Mozilla/5.0 equibop/3.3.2 Chrome/150 Electron/44",
-                    Some("Equibop is not currently supported"),
+                    "Mozilla/5.0 Equibop/3.3.6 Chrome/150 Electron/44",
+                    (owner != CdpPortOwner::Equibop).then_some("CDP_OWNER_UNVERIFIED"),
                 ),
                 (
                     "Mozilla/5.0 Chrome/150 Electron/44",
-                    Some("Unsupported CDP client"),
+                    Some("CDP_RUNTIME_UNRECOGNIZED"),
                 ),
-                ("Mozilla/5.0 Vesktop/1.6.0 Chrome/150", None),
-                ("Mozilla/5.0 discord/0.0.100 Chrome/150", None),
+                (
+                    "Mozilla/5.0 Vesktop/1.6.0 Chrome/150",
+                    matches!(owner, CdpPortOwner::Other | CdpPortOwner::Equibop)
+                        .then_some("CDP_OWNER_UNVERIFIED"),
+                ),
+                (
+                    "Mozilla/5.0 discord/0.0.100 Chrome/150",
+                    matches!(owner, CdpPortOwner::Other | CdpPortOwner::Equibop)
+                        .then_some("CDP_OWNER_UNVERIFIED"),
+                ),
             ] {
                 let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
                 let port = listener.local_addr().unwrap().port();
@@ -1927,11 +1934,10 @@ mod tests {
                     .unwrap();
                     let _ = client_done.recv_timeout(Duration::from_secs(3));
                 });
-                let result = ensure_supported_automation_endpoint(port, owner).await;
+                let metadata = read_browser_metadata(port).await.unwrap();
+                let result = ensure_supported_automation_endpoint(&metadata, owner);
                 let _ = finished.send(());
                 server.join().unwrap();
-                let expected_error = expected_error
-                    .or((owner == CdpPortOwner::Other).then_some("Unsupported CDP client"));
                 match expected_error {
                     Some(message) => assert!(result.unwrap_err().contains(message)),
                     None => {

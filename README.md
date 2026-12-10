@@ -67,13 +67,15 @@ If an older AppImage becomes blank after login and logs `GStreamer element autoa
 ### Sign in
 
 1. **Auto Detect Token** — find accounts from supported local Discord profiles.
-2. **CDP Login** — connect to the official Discord desktop client or Vesktop.
+2. **CDP Login** — connect to official Discord or Vesktop. On Windows, you can also connect to an already-running Equibop client with CDP enabled. Select **Ask each time** in the desktop client settings to attach to that session.
 3. **Manual Input** — enter a token directly when the other methods are unavailable.
 
 > [!TIP]
 > Local token detection supports standard Discord, Canary, PTB, Equibop, Legcord, Vesktop, ArmCord, and WebCord profiles on Windows, Linux, and macOS, including supported Linux Flatpak profiles. CDP installation discovery still supports official Discord and Vesktop. Portable installations and custom data directories may require CDP or manual login. See [local token extraction](docs/token-extraction.md) for storage layouts and limits.
 
 ### Complete Quests
+
+CDP operation support depends on the connected client's capabilities. For Equibop, the Helper checks for the required native game-monitoring methods before starting a game or stream task.
 
 - **Video/Stream:** Click **Start Quest** on an incomplete quest.
 - **Game:** Open **Game Simulator**, select a game, then create and run a simulated game.

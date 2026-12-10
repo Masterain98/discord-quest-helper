@@ -171,7 +171,7 @@ export interface DetectableGame {
 
 // Auth commands
 export type DesktopClientArg = 'auto' | 'official' | 'vesktop'
-export type CdpPortOwner = 'none' | 'official' | 'vesktop' | 'other'
+export type CdpPortOwner = 'none' | 'official' | 'vesktop' | 'equibop' | 'other'
 
 export interface ExtractedAccount {
   token: string

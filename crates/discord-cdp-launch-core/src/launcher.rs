@@ -650,6 +650,7 @@ fn already_available_result(
     let provider_id = match owner.unwrap_or(crate::CdpPortOwner::None) {
         crate::CdpPortOwner::Vesktop => ProviderId::vesktop(),
         crate::CdpPortOwner::Official => ProviderId::official_discord(),
+        crate::CdpPortOwner::Equibop => ProviderId::equibop(),
         crate::CdpPortOwner::None | crate::CdpPortOwner::Other => match options.client {
             crate::DesktopClientPreference::Vesktop => ProviderId::vesktop(),
             _ => ProviderId::official_discord(),
