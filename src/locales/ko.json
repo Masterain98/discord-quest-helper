@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "런처 만들기",
     "cdp_shortcut_success": "CDP 런처 바로가기가 바탕화면에 생성되었습니다",
     "cdp_sync_success": "클라이언트 정보 동기화 성공",
+    "cdp_identity_read_failed": "CDP로 Discord 클라이언트 정보를 읽지 못했습니다.",
+    "cdp_retry_backoff": "몇 초 후에 다시 동기화하세요.",
     "client_emulation": "Discord 클라이언트 에뮬레이션",
     "client_emulation_desc": "API 요청에 사용되는 현재 클라이언트 정보입니다. CDP로 동기화하면 가장 정확한 값을 얻을 수 있습니다.",
     "field_client_build_number": "클라이언트 빌드 번호",

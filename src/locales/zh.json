@@ -351,6 +351,8 @@
     "cdp_create_shortcut": "创建启动器",
     "cdp_shortcut_success": "CDP 启动器快捷方式已创建到桌面",
     "cdp_sync_success": "客户端信息同步成功",
+    "cdp_identity_read_failed": "无法通过 CDP 读取 Discord 客户端信息。",
+    "cdp_retry_backoff": "请等待几秒后再试。",
     "client_emulation": "Discord 客户端模拟",
     "client_emulation_desc": "当前用于 API 请求的客户端身份信息。通过 CDP 同步可获得最准确的数值。",
     "field_client_build_number": "客户端构建号",

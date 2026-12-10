@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "CDP Başlatıcı Kısayolu Oluştur",
     "cdp_shortcut_success": "Masaüstünde CDP başlatıcı kısayolu oluşturuldu",
     "cdp_sync_success": "Müşteri bilgileri başarıyla senkronize edildi",
+    "cdp_identity_read_failed": "Discord istemci bilgileri CDP üzerinden okunamadı.",
+    "cdp_retry_backoff": "Yeniden eşitlemeyi denemeden önce birkaç saniye bekleyin.",
     "client_emulation": "Discord İstemci Emülasyonu",
     "client_emulation_desc": "API istekleri için kullanılan mevcut istemci kimliği. En doğru değerler için CDP aracılığıyla senkronizasyon yapın.",
     "field_client_build_number": "İstemci Yapı Numarası",

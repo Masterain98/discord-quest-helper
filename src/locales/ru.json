@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "Создать лаунчер",
     "cdp_shortcut_success": "Ярлык CDP-лаунчера создан на рабочем столе",
     "cdp_sync_success": "Данные клиента синхронизированы",
+    "cdp_identity_read_failed": "Не удалось прочитать данные клиента Discord через CDP.",
+    "cdp_retry_backoff": "Подождите несколько секунд и повторите синхронизацию.",
     "client_emulation": "Эмуляция клиента Discord",
     "client_emulation_desc": "Текущая идентификация клиента для API-запросов. Синхронизируйте через CDP для наиболее точных значений.",
     "field_client_build_number": "Номер сборки клиента",

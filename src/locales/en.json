@@ -351,6 +351,8 @@
     "cdp_create_shortcut": "Create Launcher",
     "cdp_shortcut_success": "CDP launcher shortcut created on Desktop",
     "cdp_sync_success": "Client info synced successfully",
+    "cdp_identity_read_failed": "Could not read Discord client information via CDP.",
+    "cdp_retry_backoff": "Wait a few seconds before trying to sync again.",
     "client_emulation": "Discord Client Emulation",
     "client_emulation_desc": "Current client identity used for API requests. Sync via CDP for the most accurate values.",
     "field_client_build_number": "Client Build Number",

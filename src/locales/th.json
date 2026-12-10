@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "สร้างทางลัดตัวเรียกใช้งาน CDP",
     "cdp_shortcut_success": "ทางลัดของตัวเรียกใช้งาน CDP ที่สร้างบนเดสก์ท็อป",
     "cdp_sync_success": "ซิงค์ข้อมูลลูกค้าเรียบร้อยแล้ว",
+    "cdp_identity_read_failed": "ไม่สามารถอ่านข้อมูลไคลเอนต์ Discord ผ่าน CDP ได้",
+    "cdp_retry_backoff": "รอสักครู่แล้วลองซิงค์อีกครั้ง",
     "client_emulation": "Discord การจำลองไคลเอ็นต์",
     "client_emulation_desc": "ข้อมูลประจำตัวไคลเอ็นต์ปัจจุบันที่ใช้สำหรับคำขอ API ซิงค์ผ่าน CDP เพื่อให้ได้ค่าที่แม่นยำที่สุด",
     "field_client_build_number": "หมายเลขบิลด์ไคลเอ็นต์",

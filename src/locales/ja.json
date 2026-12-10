@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "ランチャーを作成",
     "cdp_shortcut_success": "CDP ランチャーショートカットをデスクトップに作成しました",
     "cdp_sync_success": "クライアント情報の同期に成功しました",
+    "cdp_identity_read_failed": "CDP 経由で Discord クライアント情報を読み取れませんでした。",
+    "cdp_retry_backoff": "数秒待ってから、もう一度同期してください。",
     "client_emulation": "Discordクライアントエミュレーション",
     "client_emulation_desc": "APIリクエストに使用される現在のクライアント情報。CDPで同期すると最も正確な値が得られます。",
     "field_client_build_number": "クライアントビルド番号",

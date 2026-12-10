@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "Criar lançador",
     "cdp_shortcut_success": "CDP atalho do iniciador criado no ambiente de trabalho",
     "cdp_sync_success": "Informações do cliente sincronizadas com sucesso",
+    "cdp_identity_read_failed": "Não foi possível ler as informações do cliente do Discord através de CDP.",
+    "cdp_retry_backoff": "Aguarde alguns segundos antes de voltar a tentar sincronizar.",
     "client_emulation": "Discord Emulação de cliente",
     "client_emulation_desc": "Identidade do cliente atual utilizada para pedidos API. Sincronize através de CDP para obter os valores mais precisos.",
     "field_client_build_number": "Número da versão do cliente",

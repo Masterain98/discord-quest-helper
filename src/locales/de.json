@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "Launcher erstellen",
     "cdp_shortcut_success": "CDP Launcher-Verknüpfung auf dem Desktop erstellt",
     "cdp_sync_success": "Kundeninformationen wurden erfolgreich synchronisiert",
+    "cdp_identity_read_failed": "Discord-Clientinformationen konnten über CDP nicht gelesen werden.",
+    "cdp_retry_backoff": "Warte einige Sekunden und versuche die CDP-Synchronisierung erneut.",
     "client_emulation": "Discord Client-Emulation",
     "client_emulation_desc": "Aktuelle Client-Identität, die für API-Anfragen verwendet wird. Synchronisieren Sie über CDP, um die genauesten Werte zu erhalten.",
     "field_client_build_number": "Client-Build-Nummer",

@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "Buat Pintasan Peluncur",
     "cdp_shortcut_success": "CDP pintasan peluncur dibuat di Desktop",
     "cdp_sync_success": "Info klien berhasil disinkronkan",
+    "cdp_identity_read_failed": "Informasi klien Discord tidak dapat dibaca melalui CDP.",
+    "cdp_retry_backoff": "Tunggu beberapa detik sebelum mencoba menyinkronkan lagi.",
     "client_emulation": "Discord Emulasi Klien",
     "client_emulation_desc": "Identitas klien saat ini digunakan untuk permintaan API. Sinkronkan melalui CDP untuk nilai paling akurat.",
     "field_client_build_number": "Nomor Pembuatan Klien",

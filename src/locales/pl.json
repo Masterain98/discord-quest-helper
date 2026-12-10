@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "Utwórz skrót do programu uruchamiającego",
     "cdp_shortcut_success": "CDP skrót do programu uruchamiającego utworzony na pulpicie",
     "cdp_sync_success": "Informacje o kliencie zostały pomyślnie zsynchronizowane",
+    "cdp_identity_read_failed": "Nie udało się odczytać informacji o kliencie Discord przez CDP.",
+    "cdp_retry_backoff": "Poczekaj kilka sekund przed ponowną synchronizacją.",
     "client_emulation": "Discord Emulacja klienta",
     "client_emulation_desc": "Bieżąca tożsamość klienta używana w żądaniach API. Synchronizuj przez CDP, aby uzyskać najdokładniejsze wartości.",
     "field_client_build_number": "Numer kompilacji klienta",

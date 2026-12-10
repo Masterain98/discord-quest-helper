@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "建立啟動器",
     "cdp_shortcut_success": "CDP 啟動器捷徑已建立到桌面",
     "cdp_sync_success": "客戶端資訊同步成功",
+    "cdp_identity_read_failed": "無法透過 CDP 讀取 Discord 用戶端資訊。",
+    "cdp_retry_backoff": "請稍候幾秒再試。",
     "client_emulation": "Discord 客戶端模擬",
     "client_emulation_desc": "目前用於 API 請求的客戶端身份資訊。透過 CDP 同步可獲得最準確的數值。",
     "field_client_build_number": "用戶端建構號",

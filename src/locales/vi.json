@@ -345,6 +345,8 @@
     "cdp_create_shortcut": "Tạo lối tắt trình khởi chạy CDP",
     "cdp_shortcut_success": "Đã tạo lối tắt trình khởi chạy CDP trên Máy tính để bàn",
     "cdp_sync_success": "Thông tin khách hàng đã được đồng bộ hóa thành công",
+    "cdp_identity_read_failed": "Không thể đọc thông tin ứng dụng Discord qua CDP.",
+    "cdp_retry_backoff": "Hãy đợi vài giây rồi thử đồng bộ lại.",
     "client_emulation": "Discord Mô phỏng ứng dụng khách",
     "client_emulation_desc": "Danh tính khách hàng hiện tại được sử dụng cho các yêu cầu API. Đồng bộ qua CDP để có giá trị chính xác nhất.",
     "field_client_build_number": "Số bản dựng của khách hàng",

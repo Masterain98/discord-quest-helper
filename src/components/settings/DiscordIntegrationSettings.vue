@@ -39,7 +39,7 @@ import {
   recordCdpLaunchError,
 } from '@/composables/cdpDiagnostics'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 const questsStore = useQuestsStore()
 const clients = useDesktopClientState()
 
@@ -57,6 +57,10 @@ const cdpPrimaryLabelKey = computed(() =>
 const cdpFetching = ref(false)
 const cdpFetchSuccess = ref(false)
 const cdpFetchError = ref('')
+const cdpFetchErrorText = computed(() => {
+  const key = `settings.${cdpFetchError.value}`
+  return te(key) ? t(key) : cdpFetchError.value
+})
 const cdpActionBusy = ref(false)
 const cdpLaunchSuccess = ref('')
 const cdpLaunchError = ref('')
@@ -387,7 +391,7 @@ watch(() => questsStore.cdpPort, () => {
               variant="outline"
               :class="settingToneClass.danger.badge"
             >
-              {{ cdpFetchError }}
+              {{ cdpFetchErrorText }}
             </Badge>
           </div>
           <template v-if="debugInfo">
