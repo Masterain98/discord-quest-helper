@@ -860,6 +860,32 @@
       "console_session_invalidated": "连接已断开"
     }
   },
+  "quest_series": {
+    "label": "系列任务",
+    "locked": "奖励尚未解锁",
+    "confirming": "等待确认领取资格",
+    "claimable": "奖励可领取",
+    "claimed": "奖励已领取",
+    "expired": "系列已到期",
+    "stale": "状态可能已过时",
+    "unavailable": "无法加载系列任务。请刷新重试。",
+    "progress": "已完成 {done}/{total}",
+    "bonus_reward": "额外奖励",
+    "details": "查看系列",
+    "view_reward": "查看奖励",
+    "claim_in_discord": "去 Discord 领取",
+    "view_in_discord": "在 Discord 查看",
+    "unknown_member": "任务暂不可用",
+    "member_unknown": "状态未知",
+    "member_unstarted": "未开始",
+    "member_underway": "进行中",
+    "member_complete": "已完成",
+    "member_claimed": "奖励已领取",
+    "member_expired": "已到期",
+    "next": "下一项",
+    "locate": "定位任务",
+    "locate_named": "定位任务 {name}"
+  },
   "quest_group": {
     "total_rewards": "分组总奖励：{rewards}",
     "members": "同组任务 · {count}",

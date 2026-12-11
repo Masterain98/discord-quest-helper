@@ -858,6 +858,32 @@
       "console_session_invalidated": "Terputus"
     }
   },
+  "quest_series": {
+    "label": "Seri misi",
+    "locked": "Hadiah terkunci",
+    "confirming": "Kelayakan menunggu konfirmasi",
+    "claimable": "Hadiah tersedia",
+    "claimed": "Hadiah diklaim",
+    "expired": "Seri kedaluwarsa",
+    "stale": "Status mungkin belum diperbarui",
+    "unavailable": "Seri misi gagal dimuat. Muat ulang untuk mencoba lagi.",
+    "progress": "{done}/{total} selesai",
+    "bonus_reward": "Hadiah bonus",
+    "details": "Lihat seri",
+    "view_reward": "Lihat hadiah",
+    "claim_in_discord": "Klaim di Discord",
+    "view_in_discord": "Lihat di Discord",
+    "unknown_member": "Misi tidak tersedia",
+    "member_unknown": "Status tidak diketahui",
+    "member_unstarted": "Belum dimulai",
+    "member_underway": "Sedang berlangsung",
+    "member_complete": "Selesai",
+    "member_claimed": "Hadiah diklaim",
+    "member_expired": "Kedaluwarsa",
+    "next": "Berikutnya",
+    "locate": "Temukan misi",
+    "locate_named": "Temukan misi: {name}"
+  },
   "quest_group": {
     "total_rewards": "Total hadiah grup: {rewards}",
     "members": "Grup · {count}",

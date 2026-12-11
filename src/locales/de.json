@@ -858,6 +858,32 @@
       "console_session_invalidated": "Getrennt"
     }
   },
+  "quest_series": {
+    "label": "Questreihe",
+    "locked": "Belohnung gesperrt",
+    "confirming": "Berechtigung wird geprüft",
+    "claimable": "Belohnung verfügbar",
+    "claimed": "Belohnung abgeholt",
+    "expired": "Questreihe abgelaufen",
+    "stale": "Status eventuell veraltet",
+    "unavailable": "Questreihen konnten nicht geladen werden. Bitte aktualisieren.",
+    "progress": "{done}/{total} abgeschlossen",
+    "bonus_reward": "Bonusbelohnung",
+    "details": "Reihe anzeigen",
+    "view_reward": "Belohnung anzeigen",
+    "claim_in_discord": "In Discord abholen",
+    "view_in_discord": "In Discord anzeigen",
+    "unknown_member": "Quest nicht verfügbar",
+    "member_unknown": "Status unbekannt",
+    "member_unstarted": "Nicht begonnen",
+    "member_underway": "In Bearbeitung",
+    "member_complete": "Abgeschlossen",
+    "member_claimed": "Belohnung abgeholt",
+    "member_expired": "Abgelaufen",
+    "next": "Als Nächstes",
+    "locate": "Quest finden",
+    "locate_named": "Quest finden: {name}"
+  },
   "quest_group": {
     "total_rewards": "Gruppenbelohnungen insgesamt: {rewards}",
     "members": "Gruppe · {count}",

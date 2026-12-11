@@ -858,6 +858,32 @@
       "console_session_invalidated": "切断"
     }
   },
+  "quest_series": {
+    "label": "クエストシリーズ",
+    "locked": "報酬は未解放",
+    "confirming": "受け取り資格の確認待ち",
+    "claimable": "報酬を受け取れます",
+    "claimed": "報酬受け取り済み",
+    "expired": "シリーズ終了",
+    "stale": "ステータスが古い可能性があります",
+    "unavailable": "クエストシリーズを読み込めませんでした。更新して再試行してください。",
+    "progress": "{done}/{total} 件完了",
+    "bonus_reward": "ボーナス報酬",
+    "details": "シリーズを見る",
+    "view_reward": "報酬を見る",
+    "claim_in_discord": "Discord で受け取る",
+    "view_in_discord": "Discord で見る",
+    "unknown_member": "クエストを利用できません",
+    "member_unknown": "ステータス不明",
+    "member_unstarted": "未開始",
+    "member_underway": "進行中",
+    "member_complete": "完了",
+    "member_claimed": "報酬受け取り済み",
+    "member_expired": "期限切れ",
+    "next": "次のクエスト",
+    "locate": "クエストを探す",
+    "locate_named": "クエストを探す：{name}"
+  },
   "quest_group": {
     "total_rewards": "グループ報酬の合計：{rewards}",
     "members": "同じグループ · {count}",

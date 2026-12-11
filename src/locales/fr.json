@@ -858,6 +858,32 @@
       "console_session_invalidated": "Déconnecté"
     }
   },
+  "quest_series": {
+    "label": "Série de quêtes",
+    "locked": "Récompense verrouillée",
+    "confirming": "Éligibilité à confirmer",
+    "claimable": "Récompense disponible",
+    "claimed": "Récompense récupérée",
+    "expired": "Série expirée",
+    "stale": "Le statut peut être obsolète",
+    "unavailable": "Impossible de charger les séries de quêtes. Actualisez pour réessayer.",
+    "progress": "{done}/{total} terminées",
+    "bonus_reward": "Récompense bonus",
+    "details": "Voir la série",
+    "view_reward": "Voir la récompense",
+    "claim_in_discord": "Récupérer dans Discord",
+    "view_in_discord": "Voir dans Discord",
+    "unknown_member": "Quête indisponible",
+    "member_unknown": "Statut inconnu",
+    "member_unstarted": "Non commencée",
+    "member_underway": "En cours",
+    "member_complete": "Terminée",
+    "member_claimed": "Récompense récupérée",
+    "member_expired": "Expirée",
+    "next": "À suivre",
+    "locate": "Trouver la quête",
+    "locate_named": "Trouver la quête : {name}"
+  },
   "quest_group": {
     "total_rewards": "Total des récompenses du groupe : {rewards}",
     "members": "Groupe · {count}",

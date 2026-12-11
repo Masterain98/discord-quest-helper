@@ -858,6 +858,32 @@
       "console_session_invalidated": "Rozłączono"
     }
   },
+  "quest_series": {
+    "label": "Seria zadań",
+    "locked": "Nagroda zablokowana",
+    "confirming": "Oczekiwanie na potwierdzenie uprawnień",
+    "claimable": "Nagroda dostępna",
+    "claimed": "Nagroda odebrana",
+    "expired": "Seria wygasła",
+    "stale": "Stan może być nieaktualny",
+    "unavailable": "Nie udało się wczytać serii zadań. Odśwież i spróbuj ponownie.",
+    "progress": "Ukończono {done}/{total}",
+    "bonus_reward": "Nagroda dodatkowa",
+    "details": "Zobacz serię",
+    "view_reward": "Zobacz nagrodę",
+    "claim_in_discord": "Odbierz w Discordzie",
+    "view_in_discord": "Zobacz w Discordzie",
+    "unknown_member": "Zadanie niedostępne",
+    "member_unknown": "Nieznany stan",
+    "member_unstarted": "Nierozpoczęte",
+    "member_underway": "W toku",
+    "member_complete": "Ukończone",
+    "member_claimed": "Nagroda odebrana",
+    "member_expired": "Wygasło",
+    "next": "Następne",
+    "locate": "Znajdź zadanie",
+    "locate_named": "Znajdź zadanie: {name}"
+  },
   "quest_group": {
     "total_rewards": "Łączne nagrody grupy: {rewards}",
     "members": "Grupa · {count}",

@@ -858,6 +858,32 @@
       "console_session_invalidated": "Đã ngắt kết nối"
     }
   },
+  "quest_series": {
+    "label": "Chuỗi nhiệm vụ",
+    "locked": "Phần thưởng chưa mở khóa",
+    "confirming": "Đang chờ xác nhận điều kiện nhận thưởng",
+    "claimable": "Có thể nhận phần thưởng",
+    "claimed": "Đã nhận phần thưởng",
+    "expired": "Chuỗi đã hết hạn",
+    "stale": "Trạng thái có thể chưa cập nhật",
+    "unavailable": "Không tải được chuỗi nhiệm vụ. Hãy làm mới để thử lại.",
+    "progress": "Đã hoàn thành {done}/{total}",
+    "bonus_reward": "Phần thưởng thêm",
+    "details": "Xem chuỗi",
+    "view_reward": "Xem phần thưởng",
+    "claim_in_discord": "Nhận trên Discord",
+    "view_in_discord": "Xem trên Discord",
+    "unknown_member": "Nhiệm vụ không khả dụng",
+    "member_unknown": "Chưa rõ trạng thái",
+    "member_unstarted": "Chưa bắt đầu",
+    "member_underway": "Đang thực hiện",
+    "member_complete": "Đã hoàn thành",
+    "member_claimed": "Đã nhận phần thưởng",
+    "member_expired": "Đã hết hạn",
+    "next": "Tiếp theo",
+    "locate": "Tìm nhiệm vụ",
+    "locate_named": "Tìm nhiệm vụ: {name}"
+  },
   "quest_group": {
     "total_rewards": "Tổng phần thưởng nhóm: {rewards}",
     "members": "Nhóm · {count}",

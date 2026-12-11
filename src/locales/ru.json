@@ -858,6 +858,32 @@
       "console_session_invalidated": "Отключено"
     }
   },
+  "quest_series": {
+    "label": "Серия заданий",
+    "locked": "Награда заблокирована",
+    "confirming": "Ожидается подтверждение права на награду",
+    "claimable": "Награда доступна",
+    "claimed": "Награда получена",
+    "expired": "Серия завершилась",
+    "stale": "Статус может быть устаревшим",
+    "unavailable": "Не удалось загрузить серии заданий. Обновите список и попробуйте ещё раз.",
+    "progress": "Выполнено {done}/{total}",
+    "bonus_reward": "Дополнительная награда",
+    "details": "Открыть серию",
+    "view_reward": "Посмотреть награду",
+    "claim_in_discord": "Получить в Discord",
+    "view_in_discord": "Открыть в Discord",
+    "unknown_member": "Задание недоступно",
+    "member_unknown": "Статус неизвестен",
+    "member_unstarted": "Не начато",
+    "member_underway": "В процессе",
+    "member_complete": "Выполнено",
+    "member_claimed": "Награда получена",
+    "member_expired": "Срок истёк",
+    "next": "Следующее",
+    "locate": "Найти задание",
+    "locate_named": "Найти задание: {name}"
+  },
   "quest_group": {
     "total_rewards": "Всего наград группы: {rewards}",
     "members": "Группа · {count}",

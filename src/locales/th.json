@@ -858,6 +858,32 @@
       "console_session_invalidated": "ตัดการเชื่อมต่อแล้ว"
     }
   },
+  "quest_series": {
+    "label": "ชุดเควสต์",
+    "locked": "รางวัลยังล็อกอยู่",
+    "confirming": "กำลังรอยืนยันสิทธิ์รับรางวัล",
+    "claimable": "รับรางวัลได้แล้ว",
+    "claimed": "รับรางวัลแล้ว",
+    "expired": "ชุดเควสต์หมดอายุ",
+    "stale": "สถานะอาจไม่เป็นปัจจุบัน",
+    "unavailable": "โหลดชุดเควสต์ไม่ได้ โปรดรีเฟรชเพื่อลองอีกครั้ง",
+    "progress": "เสร็จแล้ว {done}/{total}",
+    "bonus_reward": "รางวัลโบนัส",
+    "details": "ดูชุดเควสต์",
+    "view_reward": "ดูรางวัล",
+    "claim_in_discord": "รับใน Discord",
+    "view_in_discord": "ดูใน Discord",
+    "unknown_member": "เควสต์ไม่พร้อมใช้งาน",
+    "member_unknown": "ไม่ทราบสถานะ",
+    "member_unstarted": "ยังไม่เริ่ม",
+    "member_underway": "กำลังดำเนินการ",
+    "member_complete": "เสร็จแล้ว",
+    "member_claimed": "รับรางวัลแล้ว",
+    "member_expired": "หมดอายุ",
+    "next": "ถัดไป",
+    "locate": "ค้นหาเควสต์",
+    "locate_named": "ค้นหาเควสต์: {name}"
+  },
   "quest_group": {
     "total_rewards": "รางวัลรวมของกลุ่ม: {rewards}",
     "members": "กลุ่ม · {count}",

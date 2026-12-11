@@ -858,6 +858,32 @@
       "console_session_invalidated": "Desconectado"
     }
   },
+  "quest_series": {
+    "label": "Serie de misiones",
+    "locked": "Recompensa bloqueada",
+    "confirming": "Pendiente de confirmación",
+    "claimable": "Recompensa disponible",
+    "claimed": "Recompensa canjeada",
+    "expired": "Serie caducada",
+    "stale": "El estado puede estar desactualizado",
+    "unavailable": "No se pudieron cargar las series. Actualiza para reintentar.",
+    "progress": "{done}/{total} completadas",
+    "bonus_reward": "Recompensa adicional",
+    "details": "Ver serie",
+    "view_reward": "Ver recompensa",
+    "claim_in_discord": "Canjear en Discord",
+    "view_in_discord": "Ver en Discord",
+    "unknown_member": "Misión no disponible",
+    "member_unknown": "Estado desconocido",
+    "member_unstarted": "Sin iniciar",
+    "member_underway": "En curso",
+    "member_complete": "Completada",
+    "member_claimed": "Recompensa canjeada",
+    "member_expired": "Caducada",
+    "next": "Siguiente",
+    "locate": "Localizar misión",
+    "locate_named": "Localizar misión: {name}"
+  },
   "quest_group": {
     "total_rewards": "Recompensas totales del grupo: {rewards}",
     "members": "Grupo · {count}",

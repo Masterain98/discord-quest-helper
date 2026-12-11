@@ -20,8 +20,8 @@
           v-model:query="searchQuery"
           :active-filter-count="activeFilterCount"
           :show-filters="showFilters"
-          :loading="questsStore.loading || questsStore.refreshing"
-          :refresh-disabled="questsStore.loading || questsStore.refreshing || !authStore.user || isBatchAccepting"
+          :loading="questsStore.loading || questsStore.refreshing || questsStore.seriesLoading"
+          :refresh-disabled="questsStore.loading || questsStore.refreshing || questsStore.seriesLoading || !authStore.user || isBatchAccepting"
           :batch-disabled="isBatchAccepting || startingQuestId !== null || questsStore.isQueueRunning || gameIdleStore.isActive"
           :accept-count="unenrolledCount"
           :complete-all-count="enrolledAllCount"
@@ -156,7 +156,19 @@
         </div>
         
         <template v-else>
+          <p v-if="questsStore.seriesFailed && questsStore.questSeries.length === 0 && (selectedPreset === 'recommended' || selectedPreset === 'all')" class="text-xs text-muted-foreground" role="status">
+            {{ t('quest_series.unavailable') }}
+          </p>
           <TransitionGroup name="quest-list" tag="div" class="relative space-y-3">
+            <QuestSeriesCard
+              v-for="view in visibleSeries"
+              :key="'series:' + view.series.id"
+              :view="view"
+              :stale="questsStore.seriesFailed"
+              :opening="openingSeries"
+              @details="openSeries(view.series.id, $event)"
+              @discord="openSeriesInDiscord"
+            />
             <QuestGroup
               v-for="group in displayGroups"
               :key="group.key"
@@ -179,6 +191,9 @@
               <template #default="{ quest }">
                 <QuestCard
                   :key="quest.id"
+                  :id="'home-quest-' + quest.id"
+                  tabindex="-1"
+                  class="focus-visible:rounded-2xl focus-visible:outline-2 focus-visible:outline-ring"
                   :quest="quest"
                   :quest-type="getQuestType(quest)"
                   :show-developer-details="props.debugModeEnabled"
@@ -256,7 +271,7 @@
               </template>
             </QuestGroup>
           </TransitionGroup>
-          <div v-if="filteredQuests.length === 0" class="rounded-lg border border-dashed p-8 text-center">
+          <div v-if="filteredQuests.length === 0 && visibleSeries.length === 0" class="rounded-lg border border-dashed p-8 text-center">
             <p class="font-medium">{{ emptyStateText }}</p>
             <div class="mt-3 flex justify-center gap-2">
               <Button v-if="hasActiveFilters" variant="outline" @click="clearFilters">
@@ -273,6 +288,19 @@
         </template>
       </div>
     </div>
+
+    <QuestSeriesPanel
+      :view="selectedSeries"
+      :loading="questsStore.loading || questsStore.refreshing || questsStore.seriesLoading"
+      :stale="questsStore.seriesFailed"
+      :opening="openingSeries"
+      :premium-type="authStore.user?.premium_type"
+      @close="selectedSeriesId = null"
+      @close-auto-focus="finishClosingSeries"
+      @locate="locateSeriesMember"
+      @discord="openSeriesInDiscord"
+      @refresh="refreshQuests"
+    />
 
     <!-- Accept All Confirmation Dialog -->
     <AlertDialog :open="showAcceptAllDialog" @update:open="showAcceptAllDialog = $event">
@@ -575,7 +603,7 @@
 
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useQuestsStore } from '@/stores/quests'
 import { useGameIdleStore } from '@/stores/gameIdle'
@@ -583,7 +611,10 @@ import QuestListHeader from '@/components/home/QuestListHeader.vue'
 import QuestViewTabs from '@/components/home/QuestViewTabs.vue'
 import QuestGroup from '@/components/home/QuestGroup.vue'
 import QuestGroupActions from '@/components/home/QuestGroupActions.vue'
+import QuestSeriesCard from '@/components/home/QuestSeriesCard.vue'
+import QuestSeriesPanel from '@/components/home/QuestSeriesPanel.vue'
 import { groupClaimableQuests, groupQuests } from '@/utils/questGroups'
+import { buildQuestSeriesView, seriesInPreset, seriesMatchesFilters } from '@/utils/questSeries'
 import { useQuestGroupActions } from '@/composables/useQuestGroupActions'
 import QuestCard from '@/components/QuestCard.vue'
 import QuestQueueAction from '@/components/QuestQueueAction.vue'
@@ -786,6 +817,10 @@ const activityNavigatingToDiscord = ref(false)
 
 const expandedGroups = ref(new Set<string>())
 const expandedBatchGroups = ref(new Set<string>())
+const selectedSeriesId = ref<string | null>(null)
+const openingSeries = ref(false)
+let seriesOpener: HTMLElement | null = null
+let memberToLocate: string | null = null
 function setGroupExpanded(key: string, expanded: boolean) {
   if (expanded) expandedGroups.value.add(key)
   else expandedGroups.value.delete(key)
@@ -818,6 +853,9 @@ const {
 })
 watch(() => authStore.user?.id, () => {
   cancelGroupAction()
+  selectedSeriesId.value = null
+  seriesOpener = null
+  memberToLocate = null
   expandedGroups.value.clear()
   expandedBatchGroups.value.clear()
 })
@@ -875,8 +913,12 @@ watch(() => authStore.user, (newUser) => {
 })
 
 
+watch(() => questsStore.questAccountId, accountId => {
+  if (accountId) void questsStore.fetchQuestSeries()
+}, { immediate: true })
+
 async function refreshQuests() {
-  await questsStore.fetchQuests(false, true)
+  await Promise.all([questsStore.fetchQuests(false, true), questsStore.fetchQuestSeries(true)])
 }
 
 
@@ -940,13 +982,27 @@ function questsForPreset(preset: QuestViewPreset): Quest[] {
   }
 }
 
+const seriesViews = computed(() => {
+  const byId = new Map(questsStore.quests.map(quest => [quest.id, quest]))
+  return questsStore.questSeries.map(series => buildQuestSeriesView(series, byId))
+})
+const selectedSeries = computed(() => seriesViews.value.find(view => view.series.id === selectedSeriesId.value))
+const visibleSeries = computed(() => seriesViews.value.filter(view =>
+  seriesInPreset(view, selectedPreset.value, advancedFilters.value.includeExpired)
+  && seriesMatchesFilters(view, advancedFilters.value),
+))
+
+function seriesCount(preset: QuestViewPreset): number {
+  return seriesViews.value.filter(view => seriesInPreset(view, preset, advancedFilters.value.includeExpired)).length
+}
+
 const viewCounts = computed<Record<QuestViewPreset, number>>(() => ({
-  recommended: getRecommendedQuests(questBuckets.value).filter(visibleQuest).length,
+  recommended: getRecommendedQuests(questBuckets.value).filter(visibleQuest).length + seriesCount('recommended'),
   to_accept: questBuckets.value.toAccept.filter(visibleQuest).length,
   ready_to_run: questBuckets.value.readyToRun.filter(visibleQuest).length,
-  ready_to_claim: questBuckets.value.readyToClaim.filter(visibleQuest).length,
-  completed: questBuckets.value.completed.filter(visibleQuest).length,
-  all: questsStore.quests.filter(visibleQuest).length,
+  ready_to_claim: questBuckets.value.readyToClaim.filter(visibleQuest).length + seriesCount('ready_to_claim'),
+  completed: questBuckets.value.completed.filter(visibleQuest).length + seriesCount('completed'),
+  all: questsStore.quests.filter(visibleQuest).length + seriesCount('all'),
 }))
 
 const filteredQuests = computed(() => {
@@ -987,6 +1043,58 @@ const filteredQuests = computed(() => {
 })
 
 const displayGroups = computed(() => groupQuests(filteredQuests.value))
+
+function openSeries(id: string, event: MouseEvent) {
+  seriesOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  selectedSeriesId.value = id
+}
+
+function locateSeriesMember(id: string) {
+  const quest = questsStore.quests.find(quest => quest.id === id)
+  if (!quest) return
+  if (!filteredQuests.value.some(quest => quest.id === id)) {
+    selectPreset('all')
+    clearFilters()
+    if (!visibleQuest(quest)) advancedFilters.value.includeExpired = true
+  }
+  const group = displayGroups.value.find(group => group.quests.some(quest => quest.id === id))
+  if (group) setGroupExpanded(group.key, true)
+  memberToLocate = id
+  selectedSeriesId.value = null
+}
+
+async function finishClosingSeries(event: Event) {
+  event.preventDefault()
+  const id = memberToLocate
+  const opener = seriesOpener
+  memberToLocate = null
+  seriesOpener = null
+  await nextTick()
+  const card = id ? document.getElementById('home-quest-' + id) : null
+  if (card) {
+    card.focus({ preventScroll: true })
+    card.scrollIntoView({ block: 'center' })
+  } else if (opener?.isConnected) {
+    opener.focus({ preventScroll: true })
+  }
+}
+
+async function openSeriesInDiscord() {
+  if (openingSeries.value) return
+  if (!questsStore.cdpAvailable) {
+    toast.info(manualRewardClaimNotice(t))
+    return
+  }
+  openingSeries.value = true
+  try {
+    await navigateDiscordSpa('/quest-home', questsStore.cdpPort)
+  } catch {
+    toast.error({ title: t('toast.failed_open_quest'), actions: [discordIntegrationAction(t)] })
+  } finally {
+    openingSeries.value = false
+  }
+}
+
 const claimGuideGroups = computed(() => new Map(
   groupClaimableQuests(filteredQuests.value).map(quests => [quests[0].id, quests]),
 ))

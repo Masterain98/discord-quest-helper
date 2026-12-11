@@ -860,6 +860,32 @@
       "console_session_invalidated": "Disconnected"
     }
   },
+  "quest_series": {
+    "label": "Quest series",
+    "locked": "Reward locked",
+    "confirming": "Checking reward eligibility",
+    "claimable": "Reward available",
+    "claimed": "Reward claimed",
+    "expired": "Series expired",
+    "stale": "Status may be out of date",
+    "unavailable": "Could not load quest series. Refresh to try again.",
+    "progress": "{done}/{total} completed",
+    "bonus_reward": "Bonus reward",
+    "details": "View series",
+    "view_reward": "View reward",
+    "claim_in_discord": "Claim in Discord",
+    "view_in_discord": "View in Discord",
+    "unknown_member": "Quest unavailable",
+    "member_unknown": "Status unknown",
+    "member_unstarted": "Not started",
+    "member_underway": "In progress",
+    "member_complete": "Completed",
+    "member_claimed": "Reward claimed",
+    "member_expired": "Expired",
+    "next": "Up next",
+    "locate": "Find quest",
+    "locate_named": "Find quest: {name}"
+  },
   "quest_group": {
     "total_rewards": "Group rewards total: {rewards}",
     "members": "Group · {count}",

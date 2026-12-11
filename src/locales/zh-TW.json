@@ -858,6 +858,32 @@
       "console_session_invalidated": "連線已中斷"
     }
   },
+  "quest_series": {
+    "label": "系列任務",
+    "locked": "獎勵尚未解鎖",
+    "confirming": "等待確認領取資格",
+    "claimable": "獎勵可領取",
+    "claimed": "獎勵已領取",
+    "expired": "系列已到期",
+    "stale": "狀態可能已過時",
+    "unavailable": "無法載入系列任務。請重新整理後再試。",
+    "progress": "已完成 {done}/{total}",
+    "bonus_reward": "額外獎勵",
+    "details": "檢視系列",
+    "view_reward": "檢視獎勵",
+    "claim_in_discord": "前往 Discord 領取",
+    "view_in_discord": "在 Discord 檢視",
+    "unknown_member": "任務暫無法使用",
+    "member_unknown": "狀態未知",
+    "member_unstarted": "未開始",
+    "member_underway": "進行中",
+    "member_complete": "已完成",
+    "member_claimed": "獎勵已領取",
+    "member_expired": "已到期",
+    "next": "下一項",
+    "locate": "定位任務",
+    "locate_named": "定位任務 {name}"
+  },
   "quest_group": {
     "total_rewards": "分組總獎勵：{rewards}",
     "members": "同組任務 · {count}",

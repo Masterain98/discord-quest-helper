@@ -350,7 +350,7 @@ watch(
             </div>
           </aside>
 
-          <section class="app-workspace" :class="{ 'app-workspace-immersive': immersiveGameIdle }" :aria-label="pageTitle">
+          <section id="app-workspace" class="app-workspace relative" :class="{ 'app-workspace-immersive': immersiveGameIdle }" :aria-label="pageTitle">
             <header v-show="currentTab === 'settings' && !immersiveGameIdle" class="app-workspace-toolbar">
               <div class="flex min-w-0 items-center gap-2">
                 <IconTooltip v-if="currentTab === 'settings'" :label="sidebarToggleLabel" side="bottom">

@@ -858,6 +858,32 @@
       "console_session_invalidated": "Bağlantı kesildi"
     }
   },
+  "quest_series": {
+    "label": "Görev serisi",
+    "locked": "Ödül kilitli",
+    "confirming": "Ödül uygunluğu doğrulanmayı bekliyor",
+    "claimable": "Ödül alınabilir",
+    "claimed": "Ödül alındı",
+    "expired": "Serinin süresi doldu",
+    "stale": "Durum güncel olmayabilir",
+    "unavailable": "Görev serileri yüklenemedi. Yenileyip tekrar deneyin.",
+    "progress": "{done}/{total} tamamlandı",
+    "bonus_reward": "Bonus ödül",
+    "details": "Seriyi gör",
+    "view_reward": "Ödülü gör",
+    "claim_in_discord": "Discord’da al",
+    "view_in_discord": "Discord’da gör",
+    "unknown_member": "Görev kullanılamıyor",
+    "member_unknown": "Durum bilinmiyor",
+    "member_unstarted": "Başlamadı",
+    "member_underway": "Devam ediyor",
+    "member_complete": "Tamamlandı",
+    "member_claimed": "Ödül alındı",
+    "member_expired": "Süresi doldu",
+    "next": "Sıradaki",
+    "locate": "Görevi bul",
+    "locate_named": "Görevi bul: {name}"
+  },
   "quest_group": {
     "total_rewards": "Grup ödülleri toplamı: {rewards}",
     "members": "Grup · {count}",
