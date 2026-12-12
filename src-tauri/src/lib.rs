@@ -800,6 +800,7 @@ async fn ensure_cdp_account_consistency(
     let owner = match discord_cdp_launch_core::inspect_cdp_port_owner(cdp_port) {
         discord_cdp_launch_core::CdpPortOwner::Official => "Discord",
         discord_cdp_launch_core::CdpPortOwner::Vesktop => "Vesktop",
+        discord_cdp_launch_core::CdpPortOwner::Equibop => "Equibop",
         discord_cdp_launch_core::CdpPortOwner::None => "the selected desktop client",
         discord_cdp_launch_core::CdpPortOwner::Other => "an unrecognized desktop client",
     };
