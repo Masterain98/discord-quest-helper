@@ -845,11 +845,15 @@ pub(crate) fn classify_cdp_port_owner(
 
 pub(crate) fn parse_cdp_port(argument: &OsStr) -> Option<u16> {
     let value = argument.to_str()?;
+    // Chromium/Electron processes on Linux rewrite their argv in
+    // /proc/<pid>/cmdline into a single space-joined token, so the flag may
+    // sit mid-token instead of at a token boundary. Search every
+    // whitespace-delimited field, not just the token prefix.
     value
-        .strip_prefix("--remote-debugging-port=")?
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port != 0)
+        .split_whitespace()
+        .filter_map(|field| field.strip_prefix("--remote-debugging-port="))
+        .filter_map(|port| port.parse::<u16>().ok())
+        .find(|port| *port != 0)
 }
 
 const fn channel_order(channel: DiscordChannel) -> u8 {
@@ -931,6 +935,50 @@ mod tests {
                 channel: DiscordChannel::Stable,
                 port: 9223
             }]
+        );
+    }
+
+    #[test]
+    fn parses_cdp_port_from_a_space_joined_command_line_token() {
+        // Linux Chromium rewrites /proc/<pid>/cmdline into one joined token.
+        let merged = OsString::from(
+            "/home/user/.config/discord/app-1.0.174/Discord --remote-debugging-port=9224",
+        );
+        assert_eq!(parse_cdp_port(&merged), Some(9224));
+
+        let installs = vec![install(
+            DiscordChannel::Stable,
+            "/home/user/.config/discord/app-1.0.174/Discord",
+        )];
+        let discord = ProcessSnapshot {
+            name: "Discord".into(),
+            executable_path: Some("/home/user/.config/discord/app-1.0.174/Discord".into()),
+            command_line: vec![merged],
+        };
+        assert_eq!(
+            sessions_from_processes(
+                std::slice::from_ref(&discord),
+                &installs,
+                &Probe(HashSet::new()),
+            ),
+            vec![RunningCdpSession {
+                channel: DiscordChannel::Stable,
+                port: 9224,
+            }]
+        );
+        assert_eq!(
+            classify_cdp_port_owner(std::slice::from_ref(&discord), 9224),
+            crate::CdpPortOwner::Official
+        );
+        // A longer value must not be truncated into a valid port.
+        assert_eq!(
+            parse_cdp_port(&OsString::from("--remote-debugging-port=92241x")),
+            None
+        );
+        assert_eq!(parse_cdp_port(&OsString::from("--remote-debugging-port=0")), None);
+        assert_eq!(
+            parse_cdp_port(OsString::from("--remote-debugging-port=9224").as_os_str()),
+            Some(9224)
         );
     }
 
