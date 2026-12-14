@@ -166,6 +166,15 @@ pub enum CdpPortOwner {
 }
 
 impl CdpPortOwner {
+    pub fn provider_id(self) -> Option<ProviderId> {
+        match self {
+            Self::Official => Some(ProviderId::official_discord()),
+            Self::Vesktop => Some(ProviderId::vesktop()),
+            Self::Equibop => Some(ProviderId::equibop()),
+            Self::None | Self::Other => None,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",

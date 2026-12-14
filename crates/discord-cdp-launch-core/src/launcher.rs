@@ -131,8 +131,21 @@ pub fn terminate_discord_processes(channel: Option<DiscordChannel>) -> Result<()
 }
 
 pub fn launch_discord_with_cdp(options: LaunchOptions) -> Result<LaunchResult, LaunchError> {
-    if is_cdp_available(options.port) {
-        let owner = crate::inspect_cdp_port_owner(options.port);
+    let ready_owner =
+        is_cdp_available(options.port).then(|| crate::inspect_cdp_port_owner(options.port));
+    launch_with_ready_owner(options, ready_owner)
+}
+
+fn launch_with_ready_owner(
+    options: LaunchOptions,
+    ready_owner: Option<crate::CdpPortOwner>,
+) -> Result<LaunchResult, LaunchError> {
+    if let Some(owner) = ready_owner {
+        // Equibop is attach-only. Local installations cannot tell us which
+        // client owns an already-running external session.
+        if owner == crate::CdpPortOwner::Equibop {
+            return already_available_result(&options, Vec::new(), owner);
+        }
         if !cdp_ready_matches_preference(options.client, owner) {
             return Err(LaunchError::CdpOwnedByOtherClient {
                 port: options.port,
@@ -568,7 +581,7 @@ where
                 return already_available_result(
                     &options,
                     platform.find_installs()?,
-                    Some(crate::inspect_cdp_port_owner(options.port)),
+                    crate::inspect_cdp_port_owner(options.port),
                 );
             }
         }
@@ -606,7 +619,7 @@ where
             return already_available_result(
                 &options,
                 platform.find_installs()?,
-                Some(crate::inspect_cdp_port_owner(options.port)),
+                crate::inspect_cdp_port_owner(options.port),
             );
         }
         CdpProbeStatus::PortOccupied => {
@@ -645,17 +658,23 @@ fn _assert_backend_object_safe(_backend: &dyn PlatformBackend) {}
 fn already_available_result(
     options: &LaunchOptions,
     installs: Vec<DiscordInstall>,
-    owner: Option<crate::CdpPortOwner>,
+    owner: crate::CdpPortOwner,
 ) -> Result<LaunchResult, LaunchError> {
-    let provider_id = match owner.unwrap_or(crate::CdpPortOwner::None) {
-        crate::CdpPortOwner::Vesktop => ProviderId::vesktop(),
-        crate::CdpPortOwner::Official => ProviderId::official_discord(),
-        crate::CdpPortOwner::Equibop => ProviderId::equibop(),
-        crate::CdpPortOwner::None | crate::CdpPortOwner::Other => match options.client {
-            crate::DesktopClientPreference::Vesktop => ProviderId::vesktop(),
-            _ => ProviderId::official_discord(),
-        },
-    };
+    if owner == crate::CdpPortOwner::Equibop
+        && (options.client != crate::DesktopClientPreference::Auto
+            || options.channel.is_some()
+            || options.installation.is_some()
+            || options.restart_existing)
+    {
+        return Err(LaunchError::CdpOwnedByOtherClient {
+            port: options.port,
+            owner: owner.as_str(),
+        });
+    }
+    let provider_id = owner.provider_id().unwrap_or_else(|| match options.client {
+        crate::DesktopClientPreference::Vesktop => ProviderId::vesktop(),
+        _ => ProviderId::official_discord(),
+    });
     if provider_id == ProviderId::official_discord() {
         if let Ok(install) = select_preferred_install(&installs, options.channel) {
             return Ok(result_for(
@@ -768,11 +787,56 @@ mod tests {
             port: 9223,
             ..Default::default()
         };
-        let result =
-            already_available_result(&options, Vec::new(), Some(crate::CdpPortOwner::Vesktop))
-                .expect("a ready CDP endpoint should be attachable");
+        let result = already_available_result(&options, Vec::new(), crate::CdpPortOwner::Vesktop)
+            .expect("a ready CDP endpoint should be attachable");
         assert_eq!(result.provider_id, ProviderId::vesktop());
         assert_eq!(result.ownership, SessionOwnership::ExternalAttached);
+    }
+
+    #[test]
+    fn ready_equibop_attaches_before_local_client_selection() {
+        let result =
+            launch_with_ready_owner(LaunchOptions::default(), Some(crate::CdpPortOwner::Equibop))
+                .unwrap();
+        assert_eq!(result.provider_id, ProviderId::equibop());
+        assert_eq!(result.outcome, LaunchOutcome::AlreadyAvailable);
+        assert_eq!(result.ownership, SessionOwnership::ExternalAttached);
+        assert!(result.launched_path.as_os_str().is_empty());
+        assert_eq!(result.installation_id, None);
+        assert_eq!(result.variant_id, None);
+        assert_eq!(result.pid, None);
+    }
+
+    #[test]
+    fn external_equibop_cannot_satisfy_an_explicit_launch_or_restart() {
+        use crate::DesktopClientPreference;
+        for options in [
+            LaunchOptions {
+                client: DesktopClientPreference::Official,
+                ..Default::default()
+            },
+            LaunchOptions {
+                client: DesktopClientPreference::Vesktop,
+                restart_existing: true,
+                ..Default::default()
+            },
+            LaunchOptions {
+                channel: Some(DiscordChannel::Ptb),
+                ..Default::default()
+            },
+            LaunchOptions {
+                restart_existing: true,
+                ..Default::default()
+            },
+        ] {
+            assert!(matches!(
+                launch_with_ready_owner(options, Some(crate::CdpPortOwner::Equibop)),
+                Err(LaunchError::CdpOwnedByOtherClient {
+                    owner: "equibop",
+                    ..
+                })
+            ));
+        }
     }
 
     #[test]

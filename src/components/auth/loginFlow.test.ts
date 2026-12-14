@@ -14,6 +14,7 @@ import {
   hasUnchanneledOfficialMacInstallation,
   installedCdpLaunchTargets,
   presentAuthProgress,
+  resolveCurrentCdpOwnerSelection,
   selectionForCdpLaunchTarget,
   selectionForCurrentCdpOwner,
   shouldAskCdpLaunchTarget,
@@ -156,6 +157,7 @@ describe('CDP login client copy', () => {
     expect(usesVesktopForCdpLogin(inventory({ vesktopRunning: true }))).toBe(false)
     expect(usesVesktopForCdpLogin(inventory({ officialInstalled: false, stableInstalled: false, vesktopRunning: true }))).toBe(true)
     expect(usesVesktopForCdpLogin(inventory({ cdpOwner: 'vesktop' }))).toBe(true)
+    expect(usesVesktopForCdpLogin(inventory({ officialInstalled: false, cdpOwner: 'equibop' }))).toBe(false)
   })
 })
 
@@ -331,6 +333,23 @@ describe('CDP endpoint recovery', () => {
         capabilities: { cdp: true } }],
     } as DesktopClientState
   }
+
+  it('attaches to ready Equibop without looking for a launchable installation', async () => {
+    const state = snapshot()
+    state.endpoint = { port: 9223, status: 'discordReady', owner: 'equibop',
+      ownerProviderId: 'equicord.equibop', targetTitle: 'Discord' }
+    const listSessions = vi.fn(async () => [])
+    await expect(resolveCurrentCdpOwnerSelection(state, listSessions)).resolves.toEqual({ kind: 'auto' })
+    expect(listSessions).not.toHaveBeenCalled()
+  })
+
+  it('does not attach to a loading Equibop renderer', async () => {
+    const state = snapshot()
+    state.endpoint.owner = 'equibop'
+    state.endpoint.ownerProviderId = 'equicord.equibop'
+    expect(cdpLoginEndpointError(state)).toBe('auth.cdp_runtime_loading')
+    await expect(resolveCurrentCdpOwnerSelection(state, async () => [])).rejects.toThrow('no longer available')
+  })
 
   it('allows an identified loading client to reach manual recovery', () => {
     expect(cdpLoginEndpointError(snapshot())).toBeNull()

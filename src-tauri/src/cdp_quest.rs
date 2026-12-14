@@ -4838,6 +4838,25 @@ mod tests {
     }
 
     #[cfg(target_os = "windows")]
+    async fn assert_discovery_clean(verified: &cdp_client::VerifiedDiscordTarget, stage: &str) {
+        // Video-only initialization may not have a RunningGameStore. Check both
+        // bridge names explicitly in addition to the usual patch checks.
+        let script = with_bridge(&format!(
+            r#"JSON.stringify({{
+                bridge: Object.hasOwn(window, "__" + "dqh_cdp") || Object.hasOwn(window, "__dqh_cdp"),
+                state: JSON.parse({JS_VERIFY_CLEANUP_STATE})
+            }})"#
+        ));
+        let raw = cdp_client::execute_js_on_verified_discord_target(verified, &script, true, 2)
+            .await
+            .expect("the same renderer must be available for verification");
+        let result: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(result["bridge"], false, "{stage}: {result}");
+        let state = cleanup_verify_from_json(&result["state"]).expect("expected renderer state");
+        assert!(cleanup_verify_is_clean(&state), "{stage}: {result}");
+    }
+
+    #[cfg(target_os = "windows")]
     #[tokio::test]
     #[ignore = "requires a signed-in Windows Equibop CDP session on the default debugging port"]
     async fn live_equibop_accepts_client_and_checks_operation_capabilities() {
@@ -4849,6 +4868,7 @@ mod tests {
         let verified = cdp_client::verify_primary_automation_target(port)
             .await
             .expect("Equibop should pass the client preflight");
+        assert_discovery_clean(&verified, "before discovery").await;
         for operation in ["video quest", "manual game simulation", "stream quest"] {
             let raw = cdp_client::execute_js_on_verified_discord_target(
                 &verified,
@@ -4858,6 +4878,7 @@ mod tests {
             )
             .await
             .expect("operation discovery should complete");
+            assert_discovery_clean(&verified, operation).await;
             let result: serde_json::Value = serde_json::from_str(&raw).unwrap();
             if operation == "video quest" {
                 assert_eq!(result["success"], true, "{operation}: {result}");
