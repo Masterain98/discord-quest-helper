@@ -96,6 +96,17 @@ describe('on-demand CDP module discovery', () => {
     expect(result.window.__dqh_cdp.NativeUtils).toBe(result.nativeUtils ?? null)
   })
   const video = [['api', 'get'], ['api', 'post'], ['QuestsStore', 'getQuest']]
+  it('leaves no bridge on the same window after each discovery-only operation', async () => {
+    const window = {}
+    const manualGame = game.filter(([name]) => name !== 'QuestsStore')
+    for (const required of [video, manualGame, [...stream, ...manualGame]]) {
+      const { result, requests } = await discover(required, { window, stream: true, game: true, discoverOnly: true })
+      expect(result.success).toBe(true)
+      expect(Object.getOwnPropertyNames(window)).toEqual([])
+      expect(requests).toBe(0)
+    }
+  })
+
   it.each([true, false])('ignores the callable HTTP root export (discoverOnly=%s)', async discoverOnly => {
     const { result, window, requests, api } = await discover(video, { rawHttp: true, discoverOnly })
     expect(result.success).toBe(true)

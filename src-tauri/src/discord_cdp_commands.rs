@@ -342,18 +342,6 @@ pub(crate) async fn get_cdp_diagnostic_snapshot(
             .processes
             .iter()
             .any(|process| client_process_matches_selector(process, &state.selection));
-        let inspected_owner = cdp_launch::inspect_cdp_port_owner(port);
-        let owner = if inspected_owner == cdp_launch::CdpPortOwner::None && detailed.port_listening
-        {
-            cdp_launch::CdpPortOwner::Other
-        } else {
-            inspected_owner
-        };
-        let owner_provider_id = match owner {
-            cdp_launch::CdpPortOwner::Official => Some(cdp_launch::ProviderId::official_discord()),
-            cdp_launch::CdpPortOwner::Vesktop => Some(cdp_launch::ProviderId::vesktop()),
-            _ => None,
-        };
         let discord_target_count = detailed
             .targets
             .iter()
@@ -367,8 +355,8 @@ pub(crate) async fn get_cdp_diagnostic_snapshot(
             timestamp: chrono::Utc::now().to_rfc3339(),
             port,
             endpoint_status: detailed.status.as_str(),
-            endpoint_owner: owner.as_str(),
-            owner_provider_id,
+            endpoint_owner: state.endpoint.owner,
+            owner_provider_id: state.endpoint.owner_provider_id,
             selected_client: selected_installation.map(|value| value.display_name.clone()),
             selected_installation_id,
             selected_provider_id,
@@ -823,7 +811,12 @@ pub(crate) async fn launch_desktop_client_cdp(
         let selector_for_resolution = selector.clone();
         let config_for_resolution = config.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            resolve_conflicting_endpoint(&selector_for_resolution, &config_for_resolution, port)
+            resolve_conflicting_endpoint(
+                &selector_for_resolution,
+                &config_for_resolution,
+                port,
+                cdp_launch::inspect_cdp_port_owner(port),
+            )
         })
         .await
         .map_err(|error| {
@@ -862,7 +855,16 @@ fn resolve_conflicting_endpoint(
     selector: &cdp_launch::LaunchSelector,
     config: &DesktopClientsConfig,
     port: u16,
+    owner: cdp_launch::CdpPortOwner,
 ) -> Result<(), DesktopClientCommandError> {
+    // Equibop is started outside Helper. Only its user can free the port.
+    if owner == cdp_launch::CdpPortOwner::Equibop {
+        return Err(cdp_launch::LaunchError::CdpOwnedByOtherClient {
+            port,
+            owner: owner.as_str(),
+        }
+        .into());
+    }
     let (selected_provider, selected_installation_id, selected_variant_id) = match selector {
         cdp_launch::LaunchSelector::Auto => return Ok(()),
         cdp_launch::LaunchSelector::Provider {
@@ -886,10 +888,8 @@ fn resolve_conflicting_endpoint(
             None,
         ),
     };
-    let owner_provider = match cdp_launch::inspect_cdp_port_owner(port) {
-        cdp_launch::CdpPortOwner::Official => cdp_launch::ProviderId::official_discord(),
-        cdp_launch::CdpPortOwner::Vesktop => cdp_launch::ProviderId::vesktop(),
-        _ => return Ok(()),
+    let Some(owner_provider) = owner.provider_id() else {
+        return Ok(());
     };
     if owner_provider == selected_provider
         && selected_installation_id.is_none()
@@ -1064,7 +1064,7 @@ fn build_desktop_client_state_with_probe(
     DesktopClientStateDto {
         installations,
         processes,
-        endpoint: endpoint_dto(port, detailed),
+        endpoint: endpoint_dto(port, detailed, cdp_launch::inspect_cdp_port_owner(port)),
         selection: config.selection,
         discovery_issues: issues,
         port,
@@ -1072,11 +1072,14 @@ fn build_desktop_client_state_with_probe(
     }
 }
 
-fn endpoint_dto(port: u16, detailed: &cdp_launch::DetailedCdpProbeResult) -> CdpEndpointDto {
-    let inspected_owner = cdp_launch::inspect_cdp_port_owner(port);
+fn endpoint_dto(
+    port: u16,
+    detailed: &cdp_launch::DetailedCdpProbeResult,
+    inspected_owner: cdp_launch::CdpPortOwner,
+) -> CdpEndpointDto {
     let probe = detailed.status.clone();
     let owner = if inspected_owner == cdp_launch::CdpPortOwner::None
-        && probe != cdp_launch::CdpProbeStatus::Unreachable
+        && (detailed.port_listening || probe != cdp_launch::CdpProbeStatus::Unreachable)
     {
         cdp_launch::CdpPortOwner::Other
     } else {
@@ -1088,16 +1091,11 @@ fn endpoint_dto(port: u16, detailed: &cdp_launch::DetailedCdpProbeResult) -> Cdp
         cdp_launch::CdpProbeStatus::CdpWithoutDiscordTarget => ("cdpWithoutDiscordTarget", None),
         cdp_launch::CdpProbeStatus::DiscordReady { target_title } => ("discordReady", target_title),
     };
-    let owner_provider_id = match owner {
-        cdp_launch::CdpPortOwner::Official => Some(cdp_launch::ProviderId::official_discord()),
-        cdp_launch::CdpPortOwner::Vesktop => Some(cdp_launch::ProviderId::vesktop()),
-        _ => None,
-    };
     CdpEndpointDto {
         port,
         status,
         owner: owner.as_str(),
-        owner_provider_id,
+        owner_provider_id: owner.provider_id(),
         target_title,
         runtime: detailed.runtime.clone(),
     }
@@ -1937,6 +1935,45 @@ mod tests {
             vec![discovered]
         );
         assert_eq!(journal[0].installation_id, managed.installation_id);
+    }
+
+    #[test]
+    fn equibop_endpoint_reports_the_external_provider() {
+        let probe = cdp_launch::DetailedCdpProbeResult {
+            status: cdp_launch::CdpProbeStatus::DiscordReady {
+                target_title: Some("Discord".into()),
+            },
+            port_listening: true,
+            http_reachable: true,
+            http_status: Some(200),
+            response_parseable: true,
+            targets: Vec::new(),
+            runtime: Default::default(),
+            selected_target: None,
+        };
+        let endpoint = endpoint_dto(9223, &probe, cdp_launch::CdpPortOwner::Equibop);
+        let json = serde_json::to_value(endpoint).unwrap();
+        assert_eq!(json["owner"], "equibop");
+        assert_eq!(json["ownerProviderId"], "equicord.equibop");
+    }
+
+    #[test]
+    fn switching_away_from_an_external_equibop_session_returns_a_conflict() {
+        for provider_id in [ProviderId::official_discord(), ProviderId::vesktop()] {
+            let error = resolve_conflicting_endpoint(
+                &LaunchSelector::Provider {
+                    provider_id,
+                    variant_id: None,
+                },
+                &DesktopClientsConfig::default(),
+                9223,
+                cdp_launch::CdpPortOwner::Equibop,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "endpoint_owner_conflict");
+            assert_eq!(error.params["owner"], "equibop");
+            assert_eq!(error.params["port"], 9223);
+        }
     }
 
     #[test]

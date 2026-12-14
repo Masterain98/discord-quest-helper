@@ -97,7 +97,7 @@ export function canBeginLogin(activeMethod: LoginMethod | null, storeLoading: bo
 }
 
 export function usesVesktopForCdpLogin(inventory: DesktopClientInventory | null): boolean {
-  if (!inventory) return false
+  if (!inventory || inventory.cdpOwner === 'equibop') return false
   if (inventory.cdpOwner === 'vesktop') return true
   return inventory.vesktopInstalled && !inventory.officialInstalled
 }
@@ -152,6 +152,21 @@ export function selectionForCdpLaunchTarget(
     return { kind: 'provider', providerId: 'discord.official', variantId: target }
   }
   return snapshot?.selection ?? { kind: 'auto' }
+}
+
+export async function resolveCurrentCdpOwnerSelection(
+  snapshot: DesktopClientState,
+  listSessions: () => Promise<RunningDesktopCdpSession[]>,
+): Promise<ClientSelection> {
+  const { owner, ownerProviderId, status, port } = snapshot.endpoint
+  if (!ownerProviderId || status !== 'discordReady') {
+    throw new Error('The current CDP owner is no longer available.')
+  }
+  // Equibop can only be attached in Auto mode. It has no launchable installation.
+  if (owner === 'equibop' && ownerProviderId === 'equicord.equibop') return { kind: 'auto' }
+  const session = findCurrentCdpOwnerSession(await listSessions(), port, ownerProviderId)
+  if (!session) throw new Error('The current CDP owner could not be mapped to one exact installation.')
+  return selectionForCurrentCdpOwner(snapshot, session)
 }
 
 export function selectionForCurrentCdpOwner(

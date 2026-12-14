@@ -27,10 +27,7 @@ import SettingsStatusPanel from './SettingsStatusPanel.vue'
 import { cn } from '@/lib/utils'
 import { settingToneClass, type SettingsTone } from './settingTones'
 import DesktopClientPicker from './DesktopClientPicker.vue'
-import {
-  findCurrentCdpOwnerSession,
-  selectionForCurrentCdpOwner,
-} from '@/components/auth/loginFlow'
+import { resolveCurrentCdpOwnerSelection } from '@/components/auth/loginFlow'
 import { commandErrorMessage } from '@/utils/commandError'
 import { useSuperPropertiesDiagnostics } from '@/composables/superPropertiesDiagnostics'
 import {
@@ -196,20 +193,15 @@ async function useCurrentCdpOwner() {
     const snapshot = await clients.refresh(questsStore.cdpPort)
     const providerId = snapshot?.endpoint.ownerProviderId
     if (!snapshot || !providerId) return
-    const ownerSession = findCurrentCdpOwnerSession(
-      await listRunningDesktopCdpSessions(),
-      questsStore.cdpPort,
-      providerId,
-    )
-    if (!ownerSession) throw new Error('The current CDP owner could not be mapped to one exact installation.')
-    const selection = selectionForCurrentCdpOwner(snapshot, ownerSession)
+    const selection = await resolveCurrentCdpOwnerSelection(snapshot, listRunningDesktopCdpSessions)
     const next = await clients.select(selection, questsStore.cdpPort)
     questsStore.desktopClient = desktopClientArgForProvider(providerId)
+    if (next.endpoint.status !== 'discordReady' || next.endpoint.ownerProviderId !== providerId) {
+      throw new Error('The current CDP owner is no longer available.')
+    }
     ownerConflict.value = false
     cdpDialogOpen.value = false
-    if (next.endpoint.status === 'discordReady') {
-      questsStore.cdpAvailable = true
-    }
+    questsStore.cdpAvailable = true
   } catch (e) {
     cdpLaunchError.value = recordCdpLaunchError(e).message
     setTimeout(() => { cdpLaunchError.value = '' }, 8000)
