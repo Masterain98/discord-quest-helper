@@ -847,11 +847,7 @@ impl DiscordApiClient {
         crate::quest_series::from_decisions(&body)
     }
 
-    async fn get_quest_decisions(
-        &self,
-        placement: u64,
-        num: u64,
-    ) -> Result<serde_json::Value> {
+    async fn get_quest_decisions(&self, placement: u64, num: u64) -> Result<serde_json::Value> {
         let identity = self.prepare_identity().await?;
 
         let response = self

@@ -84,7 +84,7 @@ fn filetime_unix_seconds(time: FILETIME) -> Option<u64> {
 struct CapturedProcess {
     pid: u32,
     handle: ProcessHandle,
-    cdp_ports: Vec<u16>,
+    cdp_port: Option<u16>,
     executable: Option<PathBuf>,
     start_time: u64,
 }
@@ -159,16 +159,13 @@ impl WindowsShutdown {
             .iter()
             .filter_map(|(pid, (start, _))| {
                 let handle = ProcessHandle::open(pid.as_u32(), *start)?;
-                let cdp_ports = system
+                let cdp_port = system
                     .process(*pid)
-                    .into_iter()
-                    .flat_map(|process| process.cmd())
-                    .filter_map(|argument| crate::processes::parse_cdp_port(argument))
-                    .collect();
+                    .and_then(|process| crate::processes::parse_cdp_port(process.cmd()));
                 Some(CapturedProcess {
                     pid: pid.as_u32(),
                     handle,
-                    cdp_ports,
+                    cdp_port,
                     start_time: *start,
                     executable: system
                         .process(*pid)
@@ -235,7 +232,7 @@ impl WindowsShutdown {
         let deadline = Instant::now() + REQUEST_BUDGET;
         let mut attempted = false;
         for process in &self.processes {
-            for &port in &process.cdp_ports {
+            if let Some(port) = process.cdp_port {
                 if Instant::now() >= deadline || process.handle.exited() {
                     continue;
                 }
@@ -588,10 +585,7 @@ mod tests {
                     0xc9b70755_8da9_47b3_a8cb_001000000000 | u128::from(fixture.child.id()),
                 ));
             }
-            if let Some(port) = arguments
-                .iter()
-                .find_map(|argument| crate::processes::parse_cdp_port(argument.as_ref()))
-            {
+            if let Some(port) = crate::processes::parse_cdp_port(arguments) {
                 // Window creation alone does not prove the CDP worker is ready.
                 // Wait for a complete discovery response before timing shutdown.
                 let deadline = Instant::now() + Duration::from_secs(5);
@@ -728,7 +722,7 @@ mod tests {
             assert_eq!(snapshot.icons.len(), if recreate { 1 } else { 2 });
             if recreate {
                 assert_eq!(snapshot.processes.len(), 1);
-                assert_eq!(snapshot.processes[0].cdp_ports, vec![port]);
+                assert_eq!(snapshot.processes[0].cdp_port, Some(port));
                 assert!(port_owned_by(port, target.child.id()));
                 snapshot.request_graceful_exit();
                 assert!(!target.icon.exists());

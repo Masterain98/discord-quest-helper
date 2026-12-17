@@ -17,7 +17,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub(crate) struct ProcessSnapshot {
     pub name: OsString,
     pub executable_path: Option<PathBuf>,
-    pub command_line: Vec<OsString>,
+    pub cdp_port: Option<u16>,
 }
 
 pub fn list_running_discord_cdp_sessions() -> Result<Vec<RunningCdpSession>, LaunchError> {
@@ -50,11 +50,7 @@ pub fn list_running_desktop_cdp_sessions() -> Result<Vec<crate::DesktopCdpSessio
         let matching_install = installations.iter().find(|install| {
             install.provider_id == provider_id && process_matches_installation(process, install)
         });
-        for port in process
-            .command_line
-            .iter()
-            .filter_map(|argument| parse_cdp_port(argument))
-        {
+        if let Some(port) = process.cdp_port {
             let key = (
                 provider_id.clone(),
                 matching_install.map(|install| install.id.clone()),
@@ -64,11 +60,11 @@ pub fn list_running_desktop_cdp_sessions() -> Result<Vec<crate::DesktopCdpSessio
                 continue;
             }
             sessions.push(crate::DesktopCdpSession {
-                provider_id: provider_id.clone(),
+                provider_id,
                 installation_id: matching_install.map(|install| install.id.clone()),
                 variant_id: matching_install
                     .and_then(|install| install.variant_id.clone())
-                    .or_else(|| variant_id.clone()),
+                    .or(variant_id),
                 port,
                 ownership: crate::SessionOwnership::ExternalAttached,
                 executable_path: process.executable_path.clone(),
@@ -173,10 +169,8 @@ pub(crate) fn sessions_from_processes<C: CdpProbe>(
         let Some(channel) = classify_known_discord_process(process, installs) else {
             continue;
         };
-        for argument in &process.command_line {
-            if let Some(port) = parse_cdp_port(argument) {
-                candidates.insert(RunningCdpSession { channel, port });
-            }
+        if let Some(port) = process.cdp_port {
+            candidates.insert(RunningCdpSession { channel, port });
         }
     }
 
@@ -327,13 +321,14 @@ fn process_snapshots() -> Vec<ProcessSnapshot> {
 }
 
 fn snapshots_from_system(system: &System) -> Vec<ProcessSnapshot> {
+    let port_for = cdp_port_resolver();
     system
         .processes()
         .values()
         .map(|process| ProcessSnapshot {
             name: process.name().to_os_string(),
             executable_path: process.exe().map(Path::to_path_buf),
-            command_line: process.cmd().to_vec(),
+            cdp_port: port_for(process),
         })
         .collect()
 }
@@ -345,6 +340,7 @@ pub fn cdp_diagnostic_processes(
 ) -> Vec<crate::CdpDiagnosticProcess> {
     let mut system = System::new();
     refresh_processes(&mut system);
+    let port_for = cdp_port_resolver();
     let mut diagnostics: Vec<_> = system
         .processes()
         .iter()
@@ -359,18 +355,14 @@ pub fn cdp_diagnostic_processes(
             } else {
                 None
             };
-            let remote_debugging_port = process
-                .cmd()
-                .iter()
-                .filter_map(|argument| parse_cdp_port(argument))
-                .next();
+            let remote_debugging_port = port_for(process);
             if provider_id.is_none() && remote_debugging_port != Some(requested_port) {
                 return None;
             }
             let snapshot = ProcessSnapshot {
                 name: process.name().to_os_string(),
                 executable_path: process.exe().map(Path::to_path_buf),
-                command_line: process.cmd().to_vec(),
+                cdp_port: remote_debugging_port,
             };
             let matching_installation = installations
                 .iter()
@@ -488,33 +480,7 @@ fn process_start_id(pid: u32) -> Option<u64> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn linux_process_owns_listener(port: u16, pid: u32) -> bool {
-    let Ok(table) = std::fs::read_to_string("/proc/net/tcp") else {
-        return false;
-    };
-    let listeners: std::collections::HashSet<_> = table
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let fields: Vec<_> = line.split_ascii_whitespace().collect();
-            let (address, local_port) = fields.get(1)?.split_once(':')?;
-            if !matches!(address, "00000000" | "0100007F")
-                || u16::from_str_radix(local_port, 16).ok()? != port
-                || fields.get(3) != Some(&"0A")
-            {
-                return None;
-            }
-            Some(format!("socket:[{}]", fields.get(9)?))
-        })
-        .collect();
-    !listeners.is_empty()
-        && std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|fds| {
-            fds.filter_map(Result::ok).any(|fd| {
-                std::fs::read_link(fd.path())
-                    .ok()
-                    .and_then(|path| path.into_os_string().into_string().ok())
-                    .is_some_and(|target| listeners.contains(&target))
-            })
-        })
+    linux::Listeners::default().owns(port, pid)
 }
 
 #[cfg(unix)]
@@ -797,14 +763,7 @@ fn cdp_port_matches_installation_in(
     installation: &crate::ClientInstallation,
 ) -> bool {
     processes.iter().any(|process| {
-        let uses_port = process
-            .command_line
-            .iter()
-            .any(|argument| parse_cdp_port(argument) == Some(port));
-        if !uses_port {
-            return false;
-        }
-        process_matches_installation(process, installation)
+        process.cdp_port == Some(port) && process_matches_installation(process, installation)
     })
 }
 
@@ -842,11 +801,7 @@ pub(crate) fn classify_cdp_port_owner(
     let mut vesktop = false;
     let mut other = false;
     for process in processes {
-        if !process
-            .command_line
-            .iter()
-            .any(|argument| parse_cdp_port(argument) == Some(port))
-        {
+        if process.cdp_port != Some(port) {
             continue;
         }
         let name = process.name.to_string_lossy();
@@ -866,13 +821,56 @@ pub(crate) fn classify_cdp_port_owner(
     }
 }
 
-pub(crate) fn parse_cdp_port(argument: &OsStr) -> Option<u16> {
-    let value = argument.to_str()?;
-    value
-        .strip_prefix("--remote-debugging-port=")?
+#[cfg(target_os = "linux")]
+mod linux;
+
+// One resolver per process-table refresh. Never reuse socket data across scans.
+fn cdp_port_resolver() -> impl Fn(&sysinfo::Process) -> Option<u16> {
+    #[cfg(target_os = "linux")]
+    let listeners = linux::Listeners::default();
+    move |process| {
+        #[cfg(target_os = "linux")]
+        if let [title] = process.cmd() {
+            if !title.as_encoded_bytes().starts_with(b"-") {
+                return listeners.merged_port(
+                    process.pid().as_u32(),
+                    process.name(),
+                    process.exe(),
+                    title,
+                );
+            }
+        }
+        parse_cdp_port(process.cmd())
+    }
+}
+
+pub(crate) fn parse_cdp_port(arguments: &[impl AsRef<OsStr>]) -> Option<u16> {
+    port_from_fields(arguments.iter().map(|arg| arg.as_ref().as_encoded_bytes()))
+}
+
+fn port_from_fields<'a>(fields: impl Iterator<Item = &'a [u8]>) -> Option<u16> {
+    // Chromium replaces earlier switches even when the last value is invalid.
+    // Select the final raw value before validating it.
+    let mut value = None;
+    for field in fields {
+        if field == b"--" {
+            break;
+        }
+        if field == b"--remote-debugging-port" {
+            value = Some(&b""[..]);
+        } else if let Some(raw) = field.strip_prefix(b"--remote-debugging-port=") {
+            value = Some(raw);
+        }
+    }
+    let raw = value?;
+    if !raw.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(raw)
+        .ok()?
         .parse::<u16>()
         .ok()
-        .filter(|port| *port != 0)
+        .filter(|&port| port != 0)
 }
 
 const fn channel_order(channel: DiscordChannel) -> u8 {
@@ -932,15 +930,15 @@ mod tests {
         let discord = ProcessSnapshot {
             name: "Discord.exe".into(),
             executable_path: Some("C:\\Discord\\Discord.exe".into()),
-            command_line: vec!["Discord.exe".into(), "--remote-debugging-port=9223".into()],
+            cdp_port: parse_cdp_port(&["Discord.exe", "--remote-debugging-port=9223"]),
         };
         let unrelated = ProcessSnapshot {
             name: "chrome.exe".into(),
             executable_path: Some("C:\\Chrome\\chrome.exe".into()),
-            command_line: vec!["chrome.exe".into(), "--remote-debugging-port=9223".into()],
+            cdp_port: parse_cdp_port(&["chrome.exe", "--remote-debugging-port=9223"]),
         };
         let invalid = ProcessSnapshot {
-            command_line: vec!["Discord.exe".into(), "--remote-debugging-port=0".into()],
+            cdp_port: parse_cdp_port(&["Discord.exe", "--remote-debugging-port=0"]),
             ..discord.clone()
         };
         let sessions = sessions_from_processes(
@@ -958,6 +956,127 @@ mod tests {
     }
 
     #[test]
+    fn strict_arguments_preserve_boundaries_and_use_the_last_switch() {
+        let first = "--remote-debugging-port=9223";
+        let last = "--remote-debugging-port=9224";
+        let text = "--user-data-dir=/home/profile --remote-debugging-port=9223";
+        assert_eq!(parse_cdp_port(&["Discord", text]), None);
+        assert_eq!(parse_cdp_port(&["Discord", text, last]), Some(9224));
+        assert_eq!(parse_cdp_port(&["Discord", last, text]), Some(9224));
+        assert_eq!(parse_cdp_port(&["Discord", first, last]), Some(9224));
+        assert_eq!(parse_cdp_port(&[first, first]), Some(9223));
+        assert_eq!(parse_cdp_port(&[first, "--", last]), Some(9223));
+        assert_eq!(parse_cdp_port(&["--", first]), None);
+        assert_eq!(
+            parse_cdp_port(&["/opt/Discord --remote-debugging-port=9224"]),
+            None
+        );
+        assert_eq!(parse_cdp_port(&["--remote-debugging-port=1"]), Some(1));
+        assert_eq!(
+            parse_cdp_port(&["--remote-debugging-port=65535"]),
+            Some(65535)
+        );
+        assert_eq!(parse_cdp_port(&[first, "--remote-debugging-port"]), None);
+        for invalid in [
+            "",
+            "0",
+            "-1",
+            "+9224",
+            "65536",
+            "92241x",
+            "9224 --foo",
+            " 9224",
+            "9224 ",
+        ] {
+            let arg = format!("--remote-debugging-port={invalid}");
+            assert_eq!(parse_cdp_port(&[first, &arg]), None, "{invalid:?}");
+            assert_eq!(parse_cdp_port(&[arg.as_str(), first]), Some(9223));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn merged_title_identifies_only_the_listening_discord_process() {
+        use std::net::TcpListener;
+        use std::os::unix::ffi::OsStringExt;
+
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let pid = std::process::id();
+        let listeners = linux::Listeners::default();
+        let name = OsStr::new("Discord");
+        let exe = Path::new("/home/user/.config/discord/app-1.0.174/Discord");
+        let merged = format!(
+            "{} --remote-debugging-port={port} --disable-gpu",
+            exe.display()
+        );
+        let resolve = |pid, title: &OsStr| listeners.merged_port(pid, name, Some(exe), title);
+        let discord = ProcessSnapshot {
+            name: name.into(),
+            executable_path: Some(exe.into()),
+            cdp_port: resolve(pid, merged.as_ref()),
+        };
+        let renderer = ProcessSnapshot {
+            cdp_port: resolve(u32::MAX, merged.as_ref()),
+            ..discord.clone()
+        };
+        assert_eq!(renderer.cdp_port, None);
+        let processes = [discord, renderer];
+        assert_eq!(
+            sessions_from_processes(
+                &processes,
+                &[install(DiscordChannel::Stable, exe.to_str().unwrap())],
+                &Probe(HashSet::new()),
+            ),
+            vec![RunningCdpSession {
+                channel: DiscordChannel::Stable,
+                port
+            }]
+        );
+        assert_eq!(
+            classify_cdp_port_owner(&processes, port),
+            crate::CdpPortOwner::Official
+        );
+
+        let path = OsString::from_vec(b"/home/\xff/My Client/Discord".to_vec());
+        let mut title = path.clone();
+        title.push(format!(
+            " --remote-debugging-port=1 --remote-debugging-port={port}"
+        ));
+        assert_eq!(
+            listeners.merged_port(pid, name, Some(Path::new(&path)), &title),
+            Some(port)
+        );
+        assert_eq!(
+            listeners.merged_port(pid, OsStr::new("chrome"), Some(exe), merged.as_ref()),
+            None
+        );
+        assert_eq!(
+            resolve(pid, format!("{merged} --remote-debugging-port=0").as_ref()),
+            None
+        );
+        assert_eq!(
+            resolve(
+                pid,
+                format!("Discord -- --remote-debugging-port={port}").as_ref()
+            ),
+            None
+        );
+        assert_eq!(
+            resolve(
+                pid,
+                format!("--profile=test --remote-debugging-port={port}").as_ref()
+            ),
+            None
+        );
+        drop(socket);
+        assert_eq!(
+            linux::Listeners::default().merged_port(pid, name, Some(exe), merged.as_ref()),
+            None
+        );
+    }
+
+    #[test]
     fn vesktop_is_not_classified_as_a_discord_release_channel() {
         assert_eq!(channel_from_process_name(OsStr::new("vesktop.exe")), None);
         assert_eq!(channel_from_process_name(OsStr::new("Vesktop")), None);
@@ -965,7 +1084,7 @@ mod tests {
         let vesktop = ProcessSnapshot {
             name: "vesktop.exe".into(),
             executable_path: Some("C:\\Users\\user\\AppData\\Local\\vesktop\\vesktop.exe".into()),
-            command_line: vec!["vesktop.exe".into(), "--remote-debugging-port=9223".into()],
+            cdp_port: parse_cdp_port(&["vesktop.exe", "--remote-debugging-port=9223"]),
         };
         assert!(classify_known_discord_process(&vesktop, &installs).is_none());
         assert!(
@@ -979,12 +1098,12 @@ mod tests {
         let official = ProcessSnapshot {
             name: "Discord.exe".into(),
             executable_path: Some("C:\\Discord\\Discord.exe".into()),
-            command_line: vec!["Discord.exe".into(), "--remote-debugging-port=9223".into()],
+            cdp_port: parse_cdp_port(&["Discord.exe", "--remote-debugging-port=9223"]),
         };
         let vesktop = ProcessSnapshot {
             name: "vesktop.exe".into(),
             executable_path: Some("C:\\vesktop\\vesktop.exe".into()),
-            command_line: vec!["vesktop.exe".into(), "--remote-debugging-port=9223".into()],
+            cdp_port: parse_cdp_port(&["vesktop.exe", "--remote-debugging-port=9223"]),
         };
         assert_eq!(
             classify_cdp_port_owner(std::slice::from_ref(&official), 9223),
@@ -1014,7 +1133,7 @@ mod tests {
         let processes = vec![ProcessSnapshot {
             name: OsString::from("vesktop.exe"),
             executable_path: Some(PathBuf::from("C:\\Portable B\\vesktop.exe")),
-            command_line: vec![OsString::from("--remote-debugging-port=9223")],
+            cdp_port: Some(9223),
         }];
 
         assert!(!cdp_port_matches_installation_in(
@@ -1044,7 +1163,7 @@ mod tests {
         let process = ProcessSnapshot {
             name: OsString::from("vesktop"),
             executable_path: Some(PathBuf::from("/app/bin/vesktop")),
-            command_line: vec![OsString::from("--remote-debugging-port=9223")],
+            cdp_port: Some(9223),
         };
 
         assert!(process_matches_installation(&process, &installation));

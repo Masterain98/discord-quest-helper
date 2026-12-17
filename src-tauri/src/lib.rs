@@ -14,12 +14,12 @@ mod game_idle;
 mod game_simulator;
 mod logger;
 mod models;
-mod quest_series;
 mod network;
 mod network_media;
 mod notifications;
 mod platform_capabilities;
 mod quest_completer;
+mod quest_series;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod runtime_bridge;
 mod runtime_identity;
