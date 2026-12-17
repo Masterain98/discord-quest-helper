@@ -614,7 +614,8 @@ import QuestGroupActions from '@/components/home/QuestGroupActions.vue'
 import QuestSeriesCard from '@/components/home/QuestSeriesCard.vue'
 import QuestSeriesPanel from '@/components/home/QuestSeriesPanel.vue'
 import { groupClaimableQuests, groupQuests } from '@/utils/questGroups'
-import { buildQuestSeriesView, seriesInPreset, seriesMatchesFilters } from '@/utils/questSeries'
+import { seriesInPreset, seriesMatchesFilters } from '@/utils/questSeries'
+import { useQuestSeriesViews } from '@/composables/useQuestSeriesViews'
 import { useQuestGroupActions } from '@/composables/useQuestGroupActions'
 import QuestCard from '@/components/QuestCard.vue'
 import QuestQueueAction from '@/components/QuestQueueAction.vue'
@@ -982,10 +983,7 @@ function questsForPreset(preset: QuestViewPreset): Quest[] {
   }
 }
 
-const seriesViews = computed(() => {
-  const byId = new Map(questsStore.quests.map(quest => [quest.id, quest]))
-  return questsStore.questSeries.map(series => buildQuestSeriesView(series, byId))
-})
+const seriesViews = useQuestSeriesViews(questsStore)
 const selectedSeries = computed(() => seriesViews.value.find(view => view.series.id === selectedSeriesId.value))
 const visibleSeries = computed(() => seriesViews.value.filter(view =>
   seriesInPreset(view, selectedPreset.value, advancedFilters.value.includeExpired)

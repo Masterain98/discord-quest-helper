@@ -1543,22 +1543,36 @@ async fn start_game_idle(
     ensure_no_active_quest(&state).await?;
     state.manual_cdp_game.lock().await.ensure_idle()?;
     ensure_no_running_simulated_game()?;
-    if config.mode == game_idle::GameIdleMode::Cdp {
+    let cdp = if config.mode == game_idle::GameIdleMode::Cdp {
         let status = cdp_client::check_cdp_available(config.cdp_port).await;
         if !status.connected {
             return Err(status.error.unwrap_or_else(|| {
                 format!("Discord CDP is not connected on port {}", config.cdp_port)
             }));
         }
-        ensure_cdp_account_consistency(&state, config.cdp_port).await?;
-    }
+        let session = cdp_client::QuestCleanupSession::capture(config.cdp_port).await?;
+        let renderer = cdp_client::with_quest_cleanup_session(Some(session.clone()), async {
+            ensure_cdp_account_consistency(&state, config.cdp_port)
+                .await
+                .map_err(anyhow::Error::msg)?;
+            game_idle::verified_renderer(config.cdp_port, &user.id).await
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        Some(game_idle::IdleCdpSession { session, renderer })
+    } else {
+        None
+    };
     let history_path = simulation_history::SimulationHistory::file_path(&app)?;
     state
         .game_idle
         .start(
             config,
             games,
-            user.id,
+            game_idle::IdleOwner {
+                user_id: user.id,
+                cdp,
+            },
             std::sync::Arc::clone(&state.simulation_history),
             history_path,
             app,

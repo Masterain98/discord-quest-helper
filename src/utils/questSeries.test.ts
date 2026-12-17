@@ -1,4 +1,6 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import { effectScope, nextTick, reactive } from 'vue'
+import { useQuestSeriesViews } from '@/composables/useQuestSeriesViews'
 import type { Quest, QuestSeries } from '@/api/tauri'
 import { emptyAdvancedQuestFilters } from '@/composables/useHomeQuestState'
 import { buildQuestSeriesView, isSeriesVideo, seriesAsset, seriesInPreset, seriesMatchesFilters } from './questSeries'
@@ -23,6 +25,40 @@ const series: QuestSeries = {
 const now = Date.parse('2026-12-11T00:00:00Z')
 const done = { completed_at: '2026-12-10T00:00:00Z' }
 const claimed = { ...done, claimed_at: '2026-12-10T01:00:00Z' }
+
+it('expires members and rewards while idle and cancels obsolete timers', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(now)
+  const scope = effectScope()
+  try {
+    const store = reactive({
+      quests: [{
+        id: ids[0], user_status: null,
+        config: { messages: { quest_name: names[0] }, expires_at: new Date(now + 1000).toISOString() },
+      }],
+      questSeries: [{ ...series, reward_status: done, expires_at: new Date(now + 2000).toISOString() }],
+    })
+    const views = scope.run(() => useQuestSeriesViews(store))!
+    expect(views.value[0].rewardState).toBe('claimable')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(views.value[0].members[0].state).toBe('unstarted')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(views.value[0].members[0].state).toBe('expired')
+    await vi.advanceTimersByTimeAsync(999)
+    expect(views.value[0].rewardState).toBe('expired')
+    expect(seriesInPreset(views.value[0], 'ready_to_claim', false)).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    store.questSeries[0].expires_at = new Date(now + 3_000_000_000).toISOString()
+    await nextTick()
+    expect(vi.getTimerCount()).toBe(1)
+    store.questSeries = []
+    await nextTick()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    scope.stop()
+    vi.useRealTimers()
+  }
+})
 
 it('resolves the campaign artwork and allows the reward video through the Discord CDN', () => {
   const hero = seriesAsset('quests/1574575371079385230/banner.jpg', series.id)

@@ -11,7 +11,7 @@
 ### Discord desktop client integration
 
 6. On Windows, connect to an already running Equibop client with CDP enabled. Choose Ask me every time in Settings > Discord Integration, then use CDP login. Close Equibop before starting another client on the same CDP port.
-7. The app checks which operations the connected client supports, including the native game monitoring features required for game and stream quests. Connection and account mismatch messages now identify Equibop.
+7. The app checks which operations the connected client supports, including the native game monitoring features required for game and stream quests. Connection and account mismatch messages now identify Equibop. In CDP mode, Game Idle stops if it cannot verify the original Discord account and window before starting or reopening a game.
 8. Improved client info sync over CDP. The app skips incomplete Discord modules and checks cached modules before using them again. Sync errors and retry guidance are now available in all 16 languages.
 9. Fixed an issue on Linux where quests could fail to start even after CDP login succeeded. The app now recognizes the debugging port when Discord combines its command-line arguments (contributed by @gustitriprayoga, #246).
 

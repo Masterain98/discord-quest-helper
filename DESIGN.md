@@ -53,7 +53,7 @@ The current palette is cool, slightly blue-violet, and low contrast in large sur
 | Primary / `primary` | `hsl(235 86% 65%)` · `#5966F3` | `hsl(235 86% 72%)` · `#7A84F5` | Main action, active selection, progress |
 | Secondary / `secondary` | `hsl(225 26% 93.5%)` · `#EAECF3` | `hsl(225 20% 18%)` · `#252936` | Quiet controls and grouped surfaces |
 | Muted / `muted` | `hsl(225 26% 94.5%)` · `#EDEFF5` | `hsl(225 20% 16%)` · `#212530` | Recessed areas and low-priority fills |
-| Secondary text / `muted-foreground` | `hsl(222 14% 43%)` · `#5E687D` | `hsl(215 20.2% 65.1%)` · `#9DA6B5` | Descriptions, metadata, supporting labels |
+| Secondary text / `muted-foreground` | `hsl(222 14% 43%)` · `#5E687D` | `hsl(215 20.2% 65.1%)` · `#94A3B8` | Descriptions, metadata, supporting labels |
 | Border / `border` | `hsl(225 22% 88%)` · `#DADDE7` | `hsl(225 17% 25%)` · `#353A4B` | Group boundaries and control edges |
 | Destructive / `destructive` | `hsl(0 72% 49%)` · `#D72323` | `hsl(0 72% 62%)` · `#E45858` | Errors and dangerous actions |
 
