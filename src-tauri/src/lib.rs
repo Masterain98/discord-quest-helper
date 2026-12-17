@@ -14,6 +14,7 @@ mod game_idle;
 mod game_simulator;
 mod logger;
 mod models;
+mod quest_series;
 mod network;
 mod network_media;
 mod notifications;
@@ -799,6 +800,7 @@ async fn ensure_cdp_account_consistency(
     let owner = match discord_cdp_launch_core::inspect_cdp_port_owner(cdp_port) {
         discord_cdp_launch_core::CdpPortOwner::Official => "Discord",
         discord_cdp_launch_core::CdpPortOwner::Vesktop => "Vesktop",
+        discord_cdp_launch_core::CdpPortOwner::Equibop => "Equibop",
         discord_cdp_launch_core::CdpPortOwner::None => "the selected desktop client",
         discord_cdp_launch_core::CdpPortOwner::Other => "an unrecognized desktop client",
     };
@@ -1948,6 +1950,23 @@ async fn get_quest_decisions_debug(
         .map_err(|e| format!("Failed to get quest placement decisions: {:#}", e))
 }
 
+#[tauri::command]
+async fn get_quest_series(
+    state: State<'_, AppState>,
+) -> Result<Vec<quest_series::QuestSeries>, String> {
+    let client = state
+        .client
+        .lock()
+        .unwrap()
+        .as_ref()
+        .ok_or_else(|| "Not logged in".to_string())?
+        .clone();
+    client
+        .get_quest_series()
+        .await
+        .map_err(|_| "Failed to get quest series".to_string())
+}
+
 mod rpc;
 
 struct DiscordRpcState {
@@ -2515,6 +2534,7 @@ pub fn run() {
             get_current_user_badges,
             get_quest_decision_debug,
             get_quest_decisions_debug,
+            get_quest_series,
             connect_to_discord_rpc,
             disconnect_from_discord_rpc,
             open_in_explorer,

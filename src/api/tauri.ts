@@ -117,6 +117,16 @@ export interface QuestReward {
   quantity?: number | null
 }
 
+export interface QuestSeries {
+  id: string
+  title: string
+  member_ids: string[]
+  hero_asset: string | null
+  expires_at: string | null
+  rewards: QuestReward[]
+  reward_status: Pick<QuestUserStatus, 'completed_at' | 'claimed_at'> | null
+}
+
 export interface QuestTaskConfigEntry {
   type?: string
   target?: number
@@ -171,7 +181,7 @@ export interface DetectableGame {
 
 // Auth commands
 export type DesktopClientArg = 'auto' | 'official' | 'vesktop'
-export type CdpPortOwner = 'none' | 'official' | 'vesktop' | 'other'
+export type CdpPortOwner = 'none' | 'official' | 'vesktop' | 'equibop' | 'other'
 
 export interface ExtractedAccount {
   token: string
@@ -281,6 +291,10 @@ export async function getQuestDecisionDebug(placement: number): Promise<unknown>
 
 export async function getQuestDecisionsDebug(placement: number, num: number): Promise<unknown> {
   return await invoke('get_quest_decisions_debug', { placement, num })
+}
+
+export function getQuestSeries(): Promise<QuestSeries[]> {
+  return invoke('get_quest_series')
 }
 
 export async function startVideoQuest(

@@ -323,6 +323,10 @@ fn wait_for_running_state<P: PlatformBackend>(
 fn process_snapshots() -> Vec<ProcessSnapshot> {
     let mut system = System::new();
     refresh_processes(&mut system);
+    snapshots_from_system(&system)
+}
+
+fn snapshots_from_system(system: &System) -> Vec<ProcessSnapshot> {
     system
         .processes()
         .values()
@@ -350,6 +354,8 @@ pub fn cdp_diagnostic_processes(
                 Some(crate::ProviderId::vesktop())
             } else if channel_from_process_name(process.name()).is_some() {
                 Some(crate::ProviderId::official_discord())
+            } else if is_windows_equibop_executable(process.exe()) {
+                Some(crate::ProviderId::equibop())
             } else {
                 None
             };
@@ -758,7 +764,24 @@ fn installation_executable_path(install: &crate::ClientInstallation) -> Option<&
 }
 
 pub fn inspect_cdp_port_owner(port: u16) -> crate::CdpPortOwner {
-    classify_cdp_port_owner(&process_snapshots(), port)
+    let mut system = System::new();
+    refresh_processes(&mut system);
+    #[cfg(target_os = "windows")]
+    if crate::platform::windows::shutdown::unique_loopback_listener_pid(port)
+        .and_then(|pid| system.process(sysinfo::Pid::from_u32(pid)))
+        .is_some_and(|process| is_windows_equibop_executable(process.exe()))
+    {
+        return crate::CdpPortOwner::Equibop;
+    }
+    classify_cdp_port_owner(&snapshots_from_system(&system), port)
+}
+
+fn is_windows_equibop_executable(executable: Option<&Path>) -> bool {
+    cfg!(target_os = "windows")
+        && executable
+            .and_then(Path::file_name)
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| name.eq_ignore_ascii_case("equibop.exe"))
 }
 
 pub(crate) fn cdp_port_matches_installation(

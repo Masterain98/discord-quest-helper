@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import type { Quest, DetectableGame, DesktopClientArg, ExcludedQuest, GameIdleDuration, GameQuestMode, PlatformCapabilities } from '@/api/tauri'
+import type { Quest, QuestSeries, DetectableGame, DesktopClientArg, ExcludedQuest, GameIdleDuration, GameQuestMode, PlatformCapabilities } from '@/api/tauri'
 import { firstProgressValue, firstStartableTask, getQuestKind, isVideoTask, playActivityProgressPercentage } from '@/utils/questTasks'
 import { canQueueGroupMember } from '@/utils/questGroups'
 import { clampGameIdleDuration, loadGameIdleDuration, resolveGameIdleDuration } from '@/utils/durationSetting'
@@ -42,6 +42,7 @@ export type QueuePauseReason =
   | 'discord_rpc_unavailable'
 import {
   getQuestsFull,
+  getQuestSeries,
   startVideoQuest,
   startStreamQuest,
   stopQuest,
@@ -429,6 +430,19 @@ export const useQuestsStore = defineStore('quests', () => {
   let questsFetchGeneration = 0
   let questsFetchInFlight: Promise<boolean> | null = null
   const questAccountId = ref<string | null>(null)
+  const questSeries = ref<QuestSeries[]>([])
+  const seriesLoading = ref(false)
+  const seriesFailed = ref(false)
+  let seriesAttempted = false
+  let seriesInFlight: Promise<void> | null = null
+
+  function resetQuestSeries() {
+    questSeries.value = []
+    seriesLoading.value = false
+    seriesFailed.value = false
+    seriesAttempted = false
+    seriesInFlight = null
+  }
 
   // Account changes invalidate both cached rows and requests from the old session.
   function setQuestAccount(accountId: string | null) {
@@ -442,6 +456,7 @@ export const useQuestsStore = defineStore('quests', () => {
     preparingQueuedQuestId.value = null
     questsFetchGeneration++
     questsFetchInFlight = null
+    resetQuestSeries()
     quests.value = []
     excludedQuests.value = []
     questEnrollmentBlockedUntil.value = null
@@ -514,6 +529,34 @@ export const useQuestsStore = defineStore('quests', () => {
       return await request
     } finally {
       if (questsFetchInFlight === request) questsFetchInFlight = null
+    }
+  }
+
+  async function fetchQuestSeries(force = false) {
+    if (!questAccountId.value) return
+    if (seriesInFlight) return seriesInFlight
+    if (!force && seriesAttempted) return
+
+    const generation = questsFetchGeneration
+    seriesAttempted = true
+    seriesLoading.value = true
+    const request = (async () => {
+      try {
+        const series = await getQuestSeries()
+        if (generation !== questsFetchGeneration) return
+        questSeries.value = series
+        seriesFailed.value = false
+      } catch {
+        if (generation === questsFetchGeneration) seriesFailed.value = true
+      } finally {
+        if (generation === questsFetchGeneration) seriesLoading.value = false
+      }
+    })()
+    seriesInFlight = request
+    try {
+      await request
+    } finally {
+      if (seriesInFlight === request) seriesInFlight = null
     }
   }
 
@@ -2056,6 +2099,7 @@ export const useQuestsStore = defineStore('quests', () => {
     resetOrbsState()
     questsFetchGeneration++
     questsFetchInFlight = null
+    resetQuestSeries()
     quests.value = []
     excludedQuests.value = []
     questEnrollmentBlockedUntil.value = null
@@ -2172,6 +2216,9 @@ export const useQuestsStore = defineStore('quests', () => {
     loading,
     refreshing,
     hasLoadedQuests,
+    questSeries,
+    seriesLoading,
+    seriesFailed,
     questAccountId,
     setQuestAccount,
     startingQuestId,
@@ -2222,6 +2269,7 @@ export const useQuestsStore = defineStore('quests', () => {
     reorderQueuedQuest,
     clearUpcomingQueue,
     fetchQuests,
+    fetchQuestSeries,
     fetchOrbsSummary,
     updateQuestEnrollment,
     startVideo,

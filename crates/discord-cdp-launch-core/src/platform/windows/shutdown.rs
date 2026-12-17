@@ -373,6 +373,16 @@ fn quit_target(target: &CdpTarget) -> bool {
 }
 
 pub(crate) fn port_owned_by(port: u16, pid: u32) -> bool {
+    loopback_listener_pids(port).contains(&pid)
+}
+
+pub(crate) fn unique_loopback_listener_pid(port: u16) -> Option<u32> {
+    let pids = loopback_listener_pids(port);
+    let (first, rest) = pids.split_first()?;
+    rest.iter().all(|pid| pid == first).then_some(*first)
+}
+
+fn loopback_listener_pids(port: u16) -> Vec<u32> {
     let mut bytes = 0;
     let result = unsafe {
         GetExtendedTcpTable(
@@ -385,12 +395,12 @@ pub(crate) fn port_owned_by(port: u16, pid: u32) -> bool {
         )
     };
     if result != ERROR_INSUFFICIENT_BUFFER {
-        return false;
+        return Vec::new();
     }
     // u32 storage provides the table's alignment, unlike a Vec<u8> cast.
     for _ in 0..3 {
         if bytes > 16 * 1024 * 1024 {
-            return false;
+            return Vec::new();
         }
         let mut storage = vec![0u32; (bytes as usize).div_ceil(size_of::<u32>())];
         let result = unsafe {
@@ -407,17 +417,17 @@ pub(crate) fn port_owned_by(port: u16, pid: u32) -> bool {
             continue;
         }
         if result != 0 || bytes < size_of::<u32>() as u32 {
-            return false;
+            return Vec::new();
         }
         let count = storage[0] as usize;
         let Some(required) = count
             .checked_mul(size_of::<MIB_TCPROW_OWNER_PID>())
             .and_then(|size| size.checked_add(size_of::<u32>()))
         else {
-            return false;
+            return Vec::new();
         };
         if required > bytes as usize || required > storage.len() * size_of::<u32>() {
-            return false;
+            return Vec::new();
         }
         let rows = unsafe {
             std::slice::from_raw_parts(
@@ -425,13 +435,16 @@ pub(crate) fn port_owned_by(port: u16, pid: u32) -> bool {
                 count,
             )
         };
-        return rows.iter().any(|row| {
-            row.dwOwningPid == pid
-                && u16::from_be(row.dwLocalPort as u16) == port
-                && (row.dwLocalAddr == 0 || row.dwLocalAddr.to_ne_bytes() == [127, 0, 0, 1])
-        });
+        return rows
+            .iter()
+            .filter(|row| {
+                u16::from_be(row.dwLocalPort as u16) == port
+                    && (row.dwLocalAddr == 0 || row.dwLocalAddr.to_ne_bytes() == [127, 0, 0, 1])
+            })
+            .map(|row| row.dwOwningPid)
+            .collect();
     }
-    false
+    Vec::new()
 }
 
 #[cfg(test)]
@@ -450,6 +463,11 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         assert!(port_owned_by(port, std::process::id()));
         assert!(!port_owned_by(port, u32::MAX));
+        assert_eq!(unique_loopback_listener_pid(port), Some(std::process::id()));
+        assert_ne!(
+            crate::inspect_cdp_port_owner(port),
+            crate::CdpPortOwner::Equibop
+        );
     }
 
     #[test]
