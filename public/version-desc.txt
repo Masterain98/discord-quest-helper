@@ -1,22 +1,20 @@
-## What's New in 0.12.2
+## What's New in 0.12.3
 
-### Signed updates in the app
+### Quest series and bonus rewards
 
-1. Check for updates in Settings > About and read release notes there or from the title bar when an update is available. The app can download and verify signed updates in the background, with progress shown for manual downloads.
-2. Choose when to restart and install. The app stops active quests, game simulations, and idle sessions before installing. On Windows, automatic downloads wait on metered connections by default, with an option to allow them.
-3. In-app installation supports Windows MSI and portable releases, Apple silicon macOS app bundles, and Linux x64 AppImages. Use the GitHub release link for Debian packages and other installations that need a manual update.
-4. Windows portable updates replace the app and its helper together and restore both if the replacement or relaunch fails.
+1. Track quest series in My Tasks. Each series card shows how many quests you have completed, the bonus reward, its claim status, and when the series expires.
+2. Choose View series to see each quest's progress and rewards, with the next quest marked Up next. Use Find quest to jump to its card, even when it is in a collapsed group or hidden by the current filters.
+3. Search by series, quest, game, or bonus reward name, and filter by task or reward type. Series count toward the totals in Recommended, Ready to Claim, Completed, and All.
+4. After you complete all quests in a series, the app waits for Discord to confirm that the bonus reward is available. With CDP connected, choose Claim in Discord to open the Quests page and claim it manually.
+5. Quest series load separately from individual quests. If a refresh fails, the last loaded series remain visible with a warning that their status may be out of date.
 
-### Network proxy settings
+### Discord desktop client integration
 
-5. Choose the system proxy, a direct connection, or a custom HTTP, HTTPS, SOCKS5, or SOCKS5H proxy in Settings > Network. Optional proxy credentials are saved in the system credential store.
-6. See the effective route to Discord and test a connection before saving, with the exit IP and latency shown on success. New requests use the saved settings immediately.
-7. The selected route applies to Discord API and media requests, Global Quests, update checks and downloads, and web-based notifications. Local CDP connections stay direct.
+6. On Windows, connect to an already running Equibop client with CDP enabled. Choose Ask me every time in Settings > Discord Integration, then use CDP login. Close Equibop before starting another client on the same CDP port.
+7. The app checks which operations the connected client supports, including the native game monitoring features required for game and stream quests. Connection and account mismatch messages now identify Equibop. In CDP mode, Game Idle stops if it cannot verify the original Discord account and window before starting or reopening a game.
+8. Improved client info sync over CDP. The app skips incomplete Discord modules and checks cached modules before using them again. Sync errors and retry guidance are now available in all 16 languages.
+9. Fixed an issue on Linux where quests could fail to start even after CDP login succeeded. The app now recognizes the debugging port when Discord combines its command-line arguments (contributed by @gustitriprayoga, #246).
 
-### Reliability and maintenance
+### Updates and maintenance
 
-8. Improved recovery after system proxy changes. The app refreshes its connections when the route changes and can keep using the last known route if system proxy detection temporarily fails.
-9. Improved cleanup of Discord quest activity and game simulations before an update. The app pauses the quest queue while preparing to install. On startup, Discord RPC can retry a temporary connection failure up to three times, waiting 1, 2, and 4 seconds between attempts. A lost connection during an active session still requires a manual restart.
-10. Updated release packaging for in-app updates and added signature verification before publishing signed releases.
-11. Bumped the default Discord client build number to `683143`.
-12. Updated Vue to `3.5.46`, vue-i18n to `11.4.24`, Tauri API to `2.12.5`, Tauri CLI to `2.12.6`, Vite to `7.3.8`, and PostCSS to `8.5.34`, along with build, test, and other supporting dependencies.
+10. Bumped the default Discord client build number to `696846`, native build number to `101645`, client version to `1.0.9274`, and Electron version to `44.12.1`.

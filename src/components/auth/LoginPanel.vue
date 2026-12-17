@@ -52,8 +52,7 @@ import {
   shouldAskCdpLaunchTarget,
   shouldPollCdp,
   selectionForCdpLaunchTarget,
-  findCurrentCdpOwnerSession,
-  selectionForCurrentCdpOwner,
+  resolveCurrentCdpOwnerSelection,
   startCdpPolling,
   usesVesktopForCdpLogin,
   hasUnchanneledOfficialMacInstallation,
@@ -550,17 +549,13 @@ async function confirmCdpRestart() {
 async function useCurrentCdpOwner() {
   try {
     const snapshot = await clients.refresh(questsStore.cdpPort)
-    const providerId = snapshot?.endpoint.ownerProviderId
-    if (!snapshot || !providerId) return
-    const ownerSession = findCurrentCdpOwnerSession(
-      await listRunningDesktopCdpSessions(),
-      questsStore.cdpPort,
-      providerId,
-    )
-    if (!ownerSession) throw new Error('The current CDP owner could not be mapped to one exact installation.')
-    const selection = selectionForCurrentCdpOwner(snapshot, ownerSession)
-    await clients.select(selection, questsStore.cdpPort)
+    if (!snapshot) throw new Error(clients.error.value ?? 'Desktop client state is unavailable')
+    const selection = await resolveCurrentCdpOwnerSelection(snapshot, listRunningDesktopCdpSessions)
+    const next = await clients.select(selection, questsStore.cdpPort)
     syncLegacyDesktopClientPreference(selection)
+    if (next.endpoint.status !== 'discordReady' || next.endpoint.ownerProviderId !== snapshot.endpoint.ownerProviderId) {
+      throw new Error('The current CDP owner is no longer available.')
+    }
     ownerConflict.value = false
     cdpRestartDialogOpen.value = false
     if (!begin('cdp')) return

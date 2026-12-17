@@ -32,15 +32,14 @@ pub(crate) const CLIENT_MOD_DETECTION_BITS: u128 = 0b000000001000000000010000000
 // a new client release.  Every other module references these instead of
 // hardcoding their own values.
 // ─────────────────────────────────────────────────────────────────────────────
-/// Fallback build number when CDP extraction and remote JS fetch both fail.
-/// Updated: November 24th, 2026
-pub(crate) const DEFAULT_CLIENT_VERSION: &str = "1.0.9270";
+// Fallback versions verified against Discord Stable for Windows x64 on 2026-12-18.
+pub(crate) const DEFAULT_CLIENT_VERSION: &str = "1.0.9274";
 pub(crate) const DEFAULT_CHROME_VERSION: &str = "152.0.7977.169";
-pub(crate) const DEFAULT_ELECTRON_VERSION: &str = "44.11.4";
+pub(crate) const DEFAULT_ELECTRON_VERSION: &str = "44.12.1";
 pub(crate) const DEFAULT_OS_VERSION: &str = "10.0.19045";
 pub(crate) const DEFAULT_OS_SDK_VERSION: &str = "19045";
-pub(crate) const DEFAULT_CLIENT_BUILD_NUMBER: u64 = 683143;
-pub(crate) const DEFAULT_NATIVE_BUILD_NUMBER: u64 = 99581;
+pub(crate) const DEFAULT_CLIENT_BUILD_NUMBER: u64 = 696846;
+pub(crate) const DEFAULT_NATIVE_BUILD_NUMBER: u64 = 101645;
 
 pub(crate) fn discord_user_agent(client_version: &str) -> String {
     format!(

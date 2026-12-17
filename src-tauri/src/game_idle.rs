@@ -260,21 +260,67 @@ impl GameIdleStatus {
     }
 }
 
-#[derive(Debug, Clone)]
+pub(crate) struct IdleOwner {
+    pub user_id: String,
+    pub cdp: Option<IdleCdpSession>,
+}
+
+pub(crate) struct IdleCdpSession {
+    pub session: crate::cdp_client::QuestCleanupSession,
+    pub renderer: String,
+}
+
+// Require a fresh account observation on the exact pinned document. A port
+// alone can be reused by another client between games or during a rest.
+pub(crate) async fn verified_renderer(port: u16, user_id: &str) -> anyhow::Result<String> {
+    let target = crate::cdp_client::verify_primary_discord_target(port).await?;
+    let renderer = format!("{}:{}", target.target.id, target.generation);
+    let snapshot = crate::super_properties::cdp::refresh(port).await?;
+    verify_idle_identity(
+        user_id,
+        &renderer,
+        &snapshot.account_id,
+        &snapshot.renderer_key,
+    )?;
+    Ok(renderer)
+}
+
+fn verify_idle_identity(
+    user_id: &str,
+    renderer: &str,
+    actual_user: &str,
+    actual_renderer: &str,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !user_id.is_empty() && actual_user == user_id && actual_renderer == renderer,
+        "Discord account or window changed"
+    );
+    Ok(())
+}
+
+#[derive(Clone)]
 enum RunningSimulation {
     Process {
         executable_name: String,
         connection_lost: Option<tokio::sync::watch::Receiver<bool>>,
     },
-    Cdp {
-        port: u16,
-    },
+    Cdp(crate::cdp_client::QuestCleanupSession),
 }
 
 struct StartSimulationError {
     message: String,
     running: Option<RunningSimulation>,
     requires_user_retry: bool,
+}
+
+impl StartSimulationError {
+    fn session_changed() -> Self {
+        Self {
+            message: "Could not verify the original Discord account and window. Stop Game Idle, check the connected account and start again.".into(),
+            running: None,
+            requires_user_retry: true,
+        }
+    }
 }
 
 impl From<String> for StartSimulationError {
@@ -287,7 +333,6 @@ impl From<String> for StartSimulationError {
     }
 }
 
-#[derive(Debug)]
 struct IdleShared {
     status: GameIdleStatus,
     all: Vec<GameIdleItem>,
@@ -431,7 +476,7 @@ impl GameIdleManager {
         &self,
         config: GameIdleConfig,
         games: Vec<DetectableGame>,
-        user_id: String,
+        owner: IdleOwner,
         history: Arc<SimulationHistory>,
         history_path: PathBuf,
         app: tauri::AppHandle,
@@ -487,7 +532,7 @@ impl GameIdleManager {
                 config,
                 task_shared,
                 cancel_rx,
-                user_id,
+                owner,
                 history,
                 history_path,
                 task_app,
@@ -654,10 +699,11 @@ async fn wait_for_rpc_loss(running: Option<&RunningSimulation>) {
 async fn start_simulation_with_retry(
     candidate: &GameIdleItem,
     config: &GameIdleConfig,
+    owner: &IdleOwner,
     app: &tauri::AppHandle,
     cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<RunningSimulation, StartSimulationError> {
-    let first = match start_simulation(candidate, config, app).await {
+    let first = match start_simulation(candidate, config, owner, app).await {
         Ok(value) => return Ok(value),
         Err(error) => error,
     };
@@ -668,7 +714,7 @@ async fn start_simulation_with_retry(
         _ = tokio::time::sleep(Duration::from_secs(2)) => {}
         _ = cancel.changed() => return Err(first),
     }
-    start_simulation(candidate, config, app).await
+    start_simulation(candidate, config, owner, app).await
 }
 
 /// Decides this cycle's simulated crash: None when disabled, when the sampled
@@ -690,7 +736,7 @@ async fn run_session(
     config: GameIdleConfig,
     shared: Arc<tokio::sync::Mutex<IdleShared>>,
     mut cancel: tokio::sync::watch::Receiver<bool>,
-    user_id: String,
+    owner: IdleOwner,
     history: Arc<SimulationHistory>,
     history_path: PathBuf,
     app: tauri::AppHandle,
@@ -727,7 +773,7 @@ async fn run_session(
 
         let mut running = None;
         let mut last_error = String::new();
-        match start_simulation_with_retry(&candidate, &config, &app, &mut cancel).await {
+        match start_simulation_with_retry(&candidate, &config, &owner, &app, &mut cancel).await {
             Ok(value) => running = Some(value),
             Err(error) => {
                 if let Some(orphaned) = error.running {
@@ -799,7 +845,7 @@ async fn run_session(
             .begin(
                 history_path.clone(),
                 app.clone(),
-                user_id.clone(),
+                owner.user_id.clone(),
                 candidate.id.clone(),
                 candidate.name.clone(),
             )
@@ -887,7 +933,14 @@ async fn run_session(
                 if cancelled {
                     crash_window = closed_at.elapsed();
                 } else {
-                    match start_simulation_with_retry(&candidate, &config, &app, &mut cancel).await
+                    match start_simulation_with_retry(
+                        &candidate,
+                        &config,
+                        &owner,
+                        &app,
+                        &mut cancel,
+                    )
+                    .await
                     {
                         Ok(restarted) => {
                             let window = closed_at.elapsed();
@@ -1013,6 +1066,7 @@ async fn run_session(
 async fn start_simulation(
     game: &GameIdleItem,
     config: &GameIdleConfig,
+    owner: &IdleOwner,
     app: &tauri::AppHandle,
 ) -> Result<RunningSimulation, StartSimulationError> {
     match config.mode {
@@ -1085,14 +1139,25 @@ async fn start_simulation(
             }
         }
         GameIdleMode::Cdp => {
-            crate::cdp_client::with_pinned_discord_session(
-                crate::cdp_quest::start_manual_game_spoof(config.cdp_port, &game.id, &game.name),
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-            Ok(RunningSimulation::Cdp {
-                port: config.cdp_port,
+            let binding = owner
+                .cdp
+                .as_ref()
+                .ok_or_else(StartSimulationError::session_changed)?;
+            let session = &binding.session;
+            // Only ordinary start failures can be retried. A lost binding
+            // terminates the run, including automatic reopen and queue rotation.
+            crate::cdp_client::with_quest_cleanup_session(Some(session.clone()), async {
+                let renderer = verified_renderer(session.port, &owner.user_id).await?;
+                anyhow::ensure!(renderer == binding.renderer, "Discord window changed");
+                Ok(
+                    crate::cdp_quest::start_manual_game_spoof(session.port, &game.id, &game.name)
+                        .await,
+                )
             })
+            .await
+            .map_err(|_| StartSimulationError::session_changed())?
+            .map_err(|error| error.to_string())?;
+            Ok(RunningSimulation::Cdp(session.clone()))
         }
     }
 }
@@ -1123,9 +1188,11 @@ async fn stop_simulation(
                 }
             }
         }
-        RunningSimulation::Cdp { port } => crate::cdp_quest::stop_manual_game_spoof(*port)
-            .await
-            .map_err(|error| error.to_string()),
+        RunningSimulation::Cdp(session) => {
+            crate::cdp_quest::verify_quest_cleanup_before_update(session)
+                .await
+                .map_err(|error| error.to_string())
+        }
     }
 }
 
@@ -1219,6 +1286,22 @@ fn now_millis() -> i64 {
 mod tests {
     use super::*;
     use crate::models::GameExecutable;
+
+    #[test]
+    fn idle_requires_the_same_account_and_renderer() {
+        assert!(verify_idle_identity("a", "window:1", "a", "window:1").is_ok());
+        for (user, renderer) in [
+            ("b", "window:1"),
+            ("a", "window:2"),
+            ("a", "other:1"),
+            ("", "window:1"),
+        ] {
+            assert!(verify_idle_identity("a", "window:1", user, renderer).is_err());
+        }
+        let error = StartSimulationError::session_changed();
+        assert!(error.requires_user_retry);
+        assert!(error.running.is_none());
+    }
 
     fn game(id: &str, os: &str) -> DetectableGame {
         DetectableGame {

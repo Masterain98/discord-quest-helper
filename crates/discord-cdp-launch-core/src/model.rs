@@ -20,6 +20,10 @@ impl ProviderId {
         Self(VESKTOP_PROVIDER_ID.to_string())
     }
 
+    pub fn equibop() -> Self {
+        Self("equicord.equibop".to_string())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -157,15 +161,26 @@ pub enum CdpPortOwner {
     None,
     Official,
     Vesktop,
+    Equibop,
     Other,
 }
 
 impl CdpPortOwner {
+    pub fn provider_id(self) -> Option<ProviderId> {
+        match self {
+            Self::Official => Some(ProviderId::official_discord()),
+            Self::Vesktop => Some(ProviderId::vesktop()),
+            Self::Equibop => Some(ProviderId::equibop()),
+            Self::None | Self::Other => None,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::None => "none",
             Self::Official => "official",
             Self::Vesktop => "vesktop",
+            Self::Equibop => "equibop",
             Self::Other => "other",
         }
     }

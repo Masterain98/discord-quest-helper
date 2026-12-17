@@ -4,11 +4,12 @@ import fs from 'node:fs/promises'
 import vm from 'node:vm'
 
 const source = await fs.readFile(new URL('../src-tauri/src/super_properties/cdp_snapshot.js', import.meta.url), 'utf8')
-function read({ properties = {client_build_number:123456}, heartbeat = null, known = true, focused = false, globals = {}, ids = {}, analyticsAvailable = true, encoded } = {}) {
+function read({ properties = {client_build_number:123456}, heartbeat = null, known = true, focused = false, globals = {}, ids = {}, analyticsAvailable = true, encoded, precedingModules = {} } = {}) {
   let writeCalls = 0
   const api = {getSuperPropertiesBase64: () => encoded ?? Buffer.from(JSON.stringify(properties)).toString('base64'), getSuperProperties: () => properties, extendSuperProperties: () => writeCalls++}
   const req = {
     c: {
+      ...precedingModules,
       a: {exports:{default:analyticsAvailable ? api : {}}},
       u: {exports:{default:{getCurrentUser:()=>({id:'synthetic-account'}),getUser:()=>null}}},
       w: {exports:{A:{isAppFocused:()=>focused}}},
@@ -65,6 +66,32 @@ test('uses cached module IDs and rediscovers invalidated IDs without relying on 
   assert.equal(first.module_ids.properties,'a')
   assert.equal(read({ids:first.module_ids,focused:true}).result.focused,true)
   assert.equal(read({ids:{properties:'old-module'}}).result.module_ids.properties,'a')
+})
+
+test('skips lookalike exports with empty, malformed, or throwing getters, including cached matches', () => {
+  const emptyStore = {
+    getSuperPropertiesBase64: () => 'e30=',
+    getSuperProperties: () => ({}),
+    getCurrentUser: () => ({}),
+    getUser: () => null,
+    isAppFocused: () => undefined,
+  }
+  const throwingStore = {
+    ...emptyStore,
+    getSuperPropertiesBase64: () => { throw Error('unavailable') },
+    getCurrentUser: () => { throw Error('unavailable') },
+  }
+  const precedingModules = {
+    malformed: {exports: {...emptyStore, getSuperPropertiesBase64: () => '!'}},
+    lookalikes: {exports: {default: throwingStore, alternate: emptyStore}},
+  }
+  for (const ids of [{}, {properties:'lookalikes', user:'lookalikes', window:'lookalikes'}]) {
+    const {result} = read({precedingModules, ids})
+    assert.equal(result.decoded.client_build_number, 123456)
+    assert.equal(result.account_id, 'synthetic-account')
+    assert.equal(result.focused, false)
+    assert.deepEqual(result.module_ids, {properties:'a', user:'u', window:'w', heartbeat:'h'})
+  }
 })
 
 test('generation guard rejects renderer reloads',()=>{

@@ -1793,7 +1793,7 @@ pub(crate) fn quest_error_payload(error: &anyhow::Error, prefix: &str) -> serde_
     if let Some(capability) = error.downcast_ref::<CdpCapabilityError>() {
         serde_json::to_value(capability).expect("capability error is serializable")
     } else if cdp_client::error_is_target_invalidated(error) {
-        serde_json::json!(format!("{prefix}: The desktop client closed, reloaded, or disconnected. Reopen Discord or Vesktop and reconnect before retrying."))
+        serde_json::json!(format!("{prefix}: The desktop client closed, reloaded, or disconnected. Reopen the desktop client and reconnect before retrying."))
     } else {
         serde_json::json!(format!("{prefix}: {error:#}"))
     }
@@ -4837,54 +4837,58 @@ mod tests {
         })
     }
 
-    #[tokio::test]
-    #[ignore = "requires a live Equibop CDP session on the default debugging port"]
-    async fn live_equibop_preflights_reject_without_installing_game_patches() {
-        let port = crate::cdp_client::DEFAULT_CDP_PORT;
-        let client_error = crate::cdp_client::ensure_supported_automation_client(port)
+    #[cfg(target_os = "windows")]
+    async fn assert_discovery_clean(verified: &cdp_client::VerifiedDiscordTarget, stage: &str) {
+        // Video-only initialization may not have a RunningGameStore. Check both
+        // bridge names explicitly in addition to the usual patch checks.
+        let script = with_bridge(&format!(
+            r#"JSON.stringify({{
+                bridge: Object.hasOwn(window, "__" + "dqh_cdp") || Object.hasOwn(window, "__dqh_cdp"),
+                state: JSON.parse({JS_VERIFY_CLEANUP_STATE})
+            }})"#
+        ));
+        let raw = cdp_client::execute_js_on_verified_discord_target(verified, &script, true, 2)
             .await
-            .expect_err("Equibop should be identified as unsupported");
-        assert!(client_error.contains("Equibop is not currently supported"));
+            .expect("the same renderer must be available for verification");
+        let result: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(result["bridge"], false, "{stage}: {result}");
+        let state = cleanup_verify_from_json(&result["state"]).expect("expected renderer state");
+        assert!(cleanup_verify_is_clean(&state), "{stage}: {result}");
+    }
 
-        // Exercise the operation preflight too: it must protect any client
-        // missing discord_utils, even if its process name is recognized.
-        // Bypass only the product policy to exercise the read-only native
-        // discovery against the real unsupported client as a separate layer.
-        let error = initialize_modules_with(
-            cdp_client::verify_primary_discord_target(port),
-            "manual game simulation",
-            async |verified, script| {
-                cdp_client::execute_js_on_verified_discord_target(verified, &script, true, 2).await
-            },
-        )
-        .await
-        .expect_err("Equibop has no native Discord game-monitoring bridge");
-        let payload = quest_error_payload(&error, "CDP quest failed");
-        assert_eq!(payload["code"], "cdp_capability_missing");
-        assert!(payload["params"]["missingCapabilities"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!("NativeUtils.discord_utils")));
-        let error = start_manual_game_spoof(port, "363445589247131668", "Roblox")
-            .await
-            .expect_err("scheduled/manual injections must run their own client preflight");
-        assert!(error
-            .to_string()
-            .contains("Equibop is not currently supported"));
-        let raw = crate::cdp_client::execute_js_via_primary_discord_target(
-            port,
-            &with_bridge(JS_VERIFY_CLEANUP_STATE),
-            false,
-            CDP_CLEANUP_VERIFY_TIMEOUT_SECS,
-        )
-        .await
-        .expect("Equibop must remain reachable");
-        let parsed = serde_json::from_str(&raw).unwrap();
-        let state = cleanup_verify_from_json(&parsed).unwrap();
-        assert!(
-            cleanup_verify_is_clean(&state),
-            "preflight installed game patches: {raw}"
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    #[ignore = "requires a signed-in Windows Equibop CDP session on the default debugging port"]
+    async fn live_equibop_accepts_client_and_checks_operation_capabilities() {
+        let port = cdp_client::DEFAULT_CDP_PORT;
+        assert_eq!(
+            discord_cdp_launch_core::inspect_cdp_port_owner(port),
+            discord_cdp_launch_core::CdpPortOwner::Equibop,
         );
+        let verified = cdp_client::verify_primary_automation_target(port)
+            .await
+            .expect("Equibop should pass the client preflight");
+        assert_discovery_clean(&verified, "before discovery").await;
+        for operation in ["video quest", "manual game simulation", "stream quest"] {
+            let raw = cdp_client::execute_js_on_verified_discord_target(
+                &verified,
+                &module_script(operation, true),
+                true,
+                2,
+            )
+            .await
+            .expect("operation discovery should complete");
+            assert_discovery_clean(&verified, operation).await;
+            let result: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            if operation == "video quest" {
+                assert_eq!(result["success"], true, "{operation}: {result}");
+            } else if result["success"] != true {
+                assert_eq!(result["code"], "cdp_capability_missing");
+                assert!(result["missing"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty()));
+            }
+        }
     }
 
     #[tokio::test]

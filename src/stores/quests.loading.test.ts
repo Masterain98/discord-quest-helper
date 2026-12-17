@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import type { Quest } from '@/api/tauri'
+import type { Quest, QuestSeries } from '@/api/tauri'
 import { useQuestsStore } from './quests'
 
 const mocks = vi.hoisted(() => ({
   getQuestsFull: vi.fn(),
+  getQuestSeries: vi.fn(),
   startCdpQuest: vi.fn(),
   startVideoQuest: vi.fn(),
   startStreamQuest: vi.fn(),
@@ -74,6 +75,40 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('quest list loading and refresh', () => {
+  it('refreshes series independently and discards stale responses across accounts', async () => {
+    const store = useQuestsStore()
+    const series: QuestSeries = {
+      id: 'bonus', title: 'Series', member_ids: ['member'], hero_asset: null, expires_at: null,
+      rewards: [], reward_status: { claimed_at: '2026-12-10T00:00:00Z' },
+    }
+    store.setQuestAccount('old')
+    mocks.getQuestSeries.mockResolvedValueOnce([series])
+    await store.fetchQuestSeries()
+
+    const pending = deferred<QuestSeries[]>()
+    mocks.getQuestSeries.mockReturnValueOnce(pending.promise)
+    const oldRefresh = store.fetchQuestSeries(true)
+    const shared = store.fetchQuestSeries(true)
+    expect(mocks.getQuestSeries).toHaveBeenCalledTimes(2)
+
+    store.setQuestAccount('new')
+    expect(store.questSeries).toEqual([])
+    mocks.getQuestSeries.mockResolvedValueOnce([{ ...series, reward_status: null }])
+    await store.fetchQuestSeries()
+    pending.resolve([series])
+    await Promise.all([oldRefresh, shared])
+    expect(store.questSeries[0].reward_status).toBeNull()
+
+    mocks.getQuestSeries.mockRejectedValueOnce(new Error('Offline'))
+    await store.fetchQuestSeries(true)
+    expect(store.seriesFailed).toBe(true)
+    expect(store.questSeries).toHaveLength(1)
+    expect(store.loading || store.refreshing).toBe(false)
+    store.resetForLogout()
+    expect(store.questSeries).toEqual([])
+    expect(store.seriesFailed).toBe(false)
+  })
+
   it('drops cached completion and ignores late responses when accounts change', async () => {
     const store = useQuestsStore()
     store.setQuestAccount('old')
