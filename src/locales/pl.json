@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "Tworzy lekki, fałszywy proces gry",
     "tooltip_simulate_2": "Zadania wideo obsługują mnożnik prędkości",
     "tooltip_simulate_3": "Nie jest wymagany port debugowania Discord.",
+    "tooltip_phoenix_title": "Phoenix Simulation",
+    "tooltip_phoenix_1": "Uses selected Phoenix client metadata with local API heartbeats",
+    "tooltip_phoenix_2": "Does not connect to or modify a real Discord client",
+    "tooltip_phoenix_3": "Choose a Phoenix version before starting a game quest",
     "tooltip_heartbeat_title": "Tryb bicia serca",
     "tooltip_heartbeat_1": "Wysyła bezpośrednie impulsy API (niestabilne)",
     "tooltip_heartbeat_2": "Zadania wideo obsługują mnożnik prędkości",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "Pozostaw grę połączoną po ukończeniu",
     "keep_alive_desc": "Po ukończeniu symulowanego Questa gra pozostaje połączona jeszcze przez chwilę przed zamknięciem. Kolejka rusza dopiero po tym oczekiwaniu.",
     "keep_alive_duration": "Czas połączenia",
-    "keep_alive_simulate_only": "Dotyczy tylko Questów symulowanych procesowo; Questy CDP zrywają obecność od razu po ukończeniu."
+    "keep_alive_simulate_only": "Dotyczy tylko Questów symulowanych procesowo; Questy CDP zrywają obecność od razu po ukończeniu.",
+    "simulation_discord_version": "Discord client version for simulation",
+    "simulation_discord_version_desc": "Choose the client metadata used by local game simulation. Phoenix profiles stay local and do not connect to or modify Discord.",
+    "simulation_discord_family_phoenix": "Phoenix native client",
+    "simulation_discord_family_electron": "Electron client",
+    "simulation_discord_source_local": "Detected from a local Discord installation",
+    "simulation_discord_source_static": "Static simulation archive",
+    "simulation_discord_family": "Discord client family",
+    "simulation_discord_probe_error": "Local version detection failed. Using the static simulation archive."
   },
   "version": {
     "restart_install_desc": "Ponowne uruchomienie w celu instalacji aktualizacji zakończy aktywne zadania, symulacje gier i sesje bezczynności.",

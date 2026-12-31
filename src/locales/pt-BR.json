@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "Gera um processo de jogo falso e leve",
     "tooltip_simulate_2": "Missões de vídeo suportam multiplicador de velocidade",
     "tooltip_simulate_3": "Nenhuma porta de depuração Discord necessária",
+    "tooltip_phoenix_title": "Phoenix Simulation",
+    "tooltip_phoenix_1": "Uses selected Phoenix client metadata with local API heartbeats",
+    "tooltip_phoenix_2": "Does not connect to or modify a real Discord client",
+    "tooltip_phoenix_3": "Choose a Phoenix version before starting a game quest",
     "tooltip_heartbeat_title": "Modo de pulsação",
     "tooltip_heartbeat_1": "Envia pulsações diretas API (instável)",
     "tooltip_heartbeat_2": "Missões de vídeo suportam multiplicador de velocidade",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "Manter o jogo conectado após a conclusão",
     "keep_alive_desc": "Após concluir uma quest de jogo simulado, mantém o jogo conectado por algum tempo antes de fechá-lo. A fila avança somente após essa espera.",
     "keep_alive_duration": "Tempo conectado",
-    "keep_alive_simulate_only": "Vale apenas para quests com jogo simulado; quests em CDP encerram a presença assim que são concluídas."
+    "keep_alive_simulate_only": "Vale apenas para quests com jogo simulado; quests em CDP encerram a presença assim que são concluídas.",
+    "simulation_discord_version": "Discord client version for simulation",
+    "simulation_discord_version_desc": "Choose the client metadata used by local game simulation. Phoenix profiles stay local and do not connect to or modify Discord.",
+    "simulation_discord_family_phoenix": "Phoenix native client",
+    "simulation_discord_family_electron": "Electron client",
+    "simulation_discord_source_local": "Detected from a local Discord installation",
+    "simulation_discord_source_static": "Static simulation archive",
+    "simulation_discord_family": "Discord client family",
+    "simulation_discord_probe_error": "Local version detection failed. Using the static simulation archive."
   },
   "version": {
     "restart_install_desc": "Reiniciar para instalar a atualização interrompe missões, simulações de jogos e sessões ociosas em andamento.",

@@ -5,8 +5,10 @@ import { useI18n } from 'vue-i18n'
 import {
   AlertCircle,
   AppWindow,
+  Atom,
   Check,
   ChevronDown,
+  Flame,
   ChevronRight,
   HardDriveDownload,
   KeyRound,
@@ -39,6 +41,7 @@ import {
   type DesktopClientInventory,
   type DesktopClientState,
   type ExtractedAccount,
+  type SimulationClientFamily,
 } from '@/api/tauri'
 import { desktopClientArgForProvider, useDesktopClientState } from '@/composables/desktopClientState'
 import { clearCdpLaunchError, recordCdpLaunchError } from '@/composables/cdpDiagnostics'
@@ -60,6 +63,13 @@ import {
   type LoginMethod,
   type LoginProgressState,
 } from './loginFlow'
+import {
+  DEFAULT_SIMULATION_CLIENT_FAMILY,
+  SIMULATION_CLIENT_FAMILIES,
+  simulationClientFamilyIndexForKey,
+  simulationClientFamilyIsChecked,
+  simulationClientFamilyTabIndex,
+} from './simulationClientFamily'
 
 const CDP_POLL_INTERVAL_MS = 5_000
 
@@ -70,6 +80,9 @@ const clients = useDesktopClientState()
 
 const manualExpanded = ref(false)
 const manualTokenInput = ref('')
+const selectedSimulationClientFamily = ref<SimulationClientFamily>(
+  questsStore.simulationClientFamily ?? DEFAULT_SIMULATION_CLIENT_FAMILY,
+)
 const selectedAccountId = ref<string | null>(null)
 const activeMethod = ref<LoginMethod | null>(null)
 const progress = ref<{
@@ -131,6 +144,11 @@ const cdpLoginDetailKey = computed(() => (
 const cdpLoginActionKey = computed(() => (
   usingVesktopCdp.value ? 'auth.cdp_login_action_vesktop' : 'auth.cdp_login_action'
 ))
+const selectedSimulationClientVersion = computed(() => (
+  questsStore.resolveSimulationClientFamily(selectedSimulationClientFamily.value)
+))
+const simulationClientFamilies = SIMULATION_CLIENT_FAMILIES
+const simulationClientFamilyButtons = ref<HTMLButtonElement[]>([])
 const cdpStatusClass = computed(() => ({
   checking: 'bg-muted text-muted-foreground',
   ready: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
@@ -143,6 +161,19 @@ const progressText = computed(() => {
   const message = t(progress.value.key, progress.value.params ?? {})
   return progress.value.detail ? `${message}: ${progress.value.detail}` : message
 })
+
+function selectSimulationClientFamily(family: SimulationClientFamily) {
+  if (busy.value) return
+  selectedSimulationClientFamily.value = family
+}
+
+function handleSimulationClientFamilyKeydown(event: KeyboardEvent, index: number) {
+  const nextIndex = simulationClientFamilyIndexForKey(index, event.key)
+  if (nextIndex === null) return
+  event.preventDefault()
+  selectSimulationClientFamily(simulationClientFamilies[nextIndex])
+  void nextTick(() => simulationClientFamilyButtons.value[nextIndex]?.focus())
+}
 
 async function transitionLoginCard(update: () => void) {
   if (
@@ -308,6 +339,7 @@ async function handleAutoDetect() {
     const succeeded = await authStore.tryAutoDetect(
       event => handleBackendProgress('local', event),
       showDetectedAccounts,
+      selectedSimulationClientVersion.value.id,
     )
     if (!succeeded) {
       setProgress('local', 'error', 'auth.progress.failed', undefined, authStore.error ?? undefined)
@@ -325,6 +357,7 @@ async function selectAccount(account: ExtractedAccount) {
     const succeeded = await authStore.loginWithToken(
       account.token,
       event => handleBackendProgress('local', event),
+      selectedSimulationClientVersion.value.id,
     )
     if (succeeded) {
       authStore.detectedAccounts = []
@@ -353,6 +386,7 @@ async function handleManualLogin() {
     const succeeded = await authStore.loginWithToken(
       token,
       event => handleBackendProgress('manual', event),
+      selectedSimulationClientVersion.value.id,
     )
     if (!succeeded) {
       setProgress('manual', 'error', 'auth.progress.failed', undefined, authStore.error ?? undefined)
@@ -603,11 +637,18 @@ function handleVisibilityChange() {
 }
 
 onMounted(() => {
+  void questsStore.refreshSimulationClientProbe().then(() => {
+    selectedSimulationClientFamily.value = questsStore.simulationClientFamily
+  })
   pollCdpIfNeeded()
   void refreshDesktopClients()
   void clients.migrateLegacySelection(questsStore.cdpPort, questsStore.desktopClient)
   stopCdpPolling = startCdpPolling(pollCdpIfNeeded, CDP_POLL_INTERVAL_MS)
   document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+watch(selectedSimulationClientFamily, family => {
+  questsStore.setSimulationClientFamily(family)
 })
 
 onUnmounted(() => {
@@ -694,7 +735,7 @@ watch(() => questsStore.cdpPort, () => {
 
       <template v-else>
         <div class="login-methods">
-          <article v-if="showAutoDetect" class="login-method bg-primary/[0.045] px-5 py-5 sm:px-6 sm:py-6">
+          <article v-if="showAutoDetect" class="login-method login-method-auto-detect bg-primary/[0.045] px-5 py-4 sm:px-6 sm:py-5">
             <div class="login-method-copy flex min-w-0 items-start gap-4">
               <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/12 text-primary">
                 <HardDriveDownload class="h-5 w-5" />
@@ -709,6 +750,56 @@ watch(() => questsStore.cdpPort, () => {
                 <Loader2 v-if="activeMethod === 'local'" class="h-4 w-4 shrink-0 animate-spin" />
                 {{ t('auth.extract_token') }}
               </Button>
+              <div class="simulation-client-picker min-w-0">
+                <div
+                  id="simulation-client-family-label"
+                  class="sr-only"
+                >
+                  {{ t('settings.simulation_discord_family') }}
+                </div>
+                <div
+                  class="flex items-center gap-1.5"
+                  role="radiogroup"
+                  aria-labelledby="simulation-client-family-label"
+                >
+                  <button
+                    v-for="(family, index) in simulationClientFamilies"
+                    :key="family"
+                    ref="simulationClientFamilyButtons"
+                    type="button"
+                    role="radio"
+                    :aria-checked="simulationClientFamilyIsChecked(selectedSimulationClientFamily, family)"
+                    :tabindex="simulationClientFamilyTabIndex(selectedSimulationClientFamily, family)"
+                    :aria-label="family === 'electron'
+                      ? t('settings.simulation_discord_family_electron')
+                      : t('settings.simulation_discord_family_phoenix')"
+                    :title="family === 'electron'
+                      ? t('settings.simulation_discord_family_electron')
+                      : t('settings.simulation_discord_family_phoenix')"
+                    :disabled="busy"
+                    :class="[
+                      'group relative flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-2 text-left transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/45 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60',
+                      selectedSimulationClientFamily === family
+                        ? 'border-primary bg-primary/[0.09] shadow-[0_8px_20px_-16px_hsl(var(--primary)/0.8)]'
+                        : 'border-border/70 bg-card/65 hover:-translate-y-0.5 hover:border-primary/40 hover:bg-primary/[0.035] hover:shadow-[0_8px_20px_-16px_hsl(var(--primary)/0.6)]',
+                    ]"
+                    @click="selectSimulationClientFamily(family)"
+                    @keydown="handleSimulationClientFamilyKeydown($event, index)"
+                  >
+                    <component
+                      :is="family === 'electron' ? Atom : Flame"
+                      :class="[
+                        'h-5 w-5 transition-colors duration-200',
+                        selectedSimulationClientFamily === family
+                          ? 'text-primary'
+                          : 'text-primary/80 group-hover:text-primary',
+                      ]"
+                      :stroke-width="1.8"
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+              </div>
             </div>
           </article>
 
@@ -940,6 +1031,13 @@ watch(() => questsStore.cdpPort, () => {
   width: 100%;
 }
 
+.login-method-auto-detect .login-method-action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.625rem;
+}
+
 .login-method-button {
   min-height: 2.75rem;
   height: auto;
@@ -1003,7 +1101,7 @@ watch(() => questsStore.cdpPort, () => {
 
 @media (min-width: 640px) {
   .login-methods {
-    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-columns: minmax(0, 1fr) minmax(16rem, 0.95fr);
   }
 
   .login-method {

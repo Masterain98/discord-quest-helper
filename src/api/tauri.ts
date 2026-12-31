@@ -2,7 +2,29 @@ import { Channel, invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { commandErrorMessage } from '@/utils/commandError'
 
-export type GameQuestMode = 'simulate' | 'heartbeat' | 'cdp'
+export type GameQuestMode = 'simulate' | 'phoenix' | 'heartbeat' | 'cdp'
+
+export type SimulationClientFamily = 'electron' | 'phoenix'
+
+export interface SimulationClientVersion {
+  id: string
+  family: SimulationClientFamily
+  label: string
+  clientVersion: string
+  clientBuildNumber: number
+  nativeBuildNumber: number
+  chromeVersion?: string | null
+  electronVersion?: string | null
+  browserVersion: string
+}
+
+export interface SimulationClientProbe {
+  profiles: SimulationClientVersion[]
+  source: 'local' | 'static'
+  primaryVersionId: string | null
+  paths: string[]
+  error: string | null
+}
 
 export interface DiscordUser {
   id: string
@@ -214,14 +236,24 @@ function createAuthProgressChannel(onProgress?: AuthProgressHandler): Channel<Au
 
 export async function autoDetectToken(
   onProgress?: AuthProgressHandler,
+  simulationClientVersionId?: string,
 ): Promise<ExtractedAccount[]> {
   return await invoke('auto_detect_token', {
     onProgress: createAuthProgressChannel(onProgress),
+    simulationClientVersionId,
   })
 }
 
-export async function setToken(token: string, onProgress?: AuthProgressHandler): Promise<DiscordUser> {
-  return await invoke('set_token', { token, onProgress: createAuthProgressChannel(onProgress) })
+export async function setToken(
+  token: string,
+  onProgress?: AuthProgressHandler,
+  simulationClientVersionId?: string,
+): Promise<DiscordUser> {
+  return await invoke('set_token', {
+    token,
+    onProgress: createAuthProgressChannel(onProgress),
+    simulationClientVersionId,
+  })
 }
 
 // RPC commands
@@ -390,7 +422,7 @@ export async function runSimulatedGame(
   name: string,
   path: string,
   executableName: string,
-  appId: string
+  appId: string,
 ): Promise<void> {
   return await invoke('run_simulated_game', {
     name,
@@ -398,6 +430,22 @@ export async function runSimulatedGame(
     executableName,
     appId
   })
+}
+
+export async function getSimulationClientVersions(): Promise<SimulationClientVersion[]> {
+  return await invoke('get_simulation_client_versions')
+}
+
+export async function getSimulationClientProbe(): Promise<SimulationClientProbe> {
+  return await invoke('get_simulation_client_probe')
+}
+
+export async function setSimulationClientVersion(versionId: string): Promise<SimulationClientVersion> {
+  return await invoke('set_simulation_client_version', { versionId })
+}
+
+export async function clearSimulationClientVersion(): Promise<void> {
+  return await invoke('clear_simulation_client_version')
 }
 
 export async function stopSimulatedGame(execName: string): Promise<void> {

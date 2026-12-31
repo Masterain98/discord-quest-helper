@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "วางไข่กระบวนการเกมปลอมที่ไม่ซับซ้อน",
     "tooltip_simulate_2": "ภารกิจวิดีโอรองรับตัวคูณความเร็ว",
     "tooltip_simulate_3": "ไม่จำเป็นต้องมีพอร์ตดีบัก Discord",
+    "tooltip_phoenix_title": "Phoenix Simulation",
+    "tooltip_phoenix_1": "Uses selected Phoenix client metadata with local API heartbeats",
+    "tooltip_phoenix_2": "Does not connect to or modify a real Discord client",
+    "tooltip_phoenix_3": "Choose a Phoenix version before starting a game quest",
     "tooltip_heartbeat_title": "โหมดการเต้นของหัวใจ",
     "tooltip_heartbeat_1": "ส่งการเต้นของหัวใจ API โดยตรง (ไม่เสถียร)",
     "tooltip_heartbeat_2": "ภารกิจวิดีโอรองรับตัวคูณความเร็ว",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "เปิดเกมค้างไว้หลัง Quest เสร็จ",
     "keep_alive_desc": "หลังจาก Quest เกมจำลองเสร็จสิ้น เกมจะยังคงเชื่อมต่อไว้อีกระยะหนึ่งก่อนปิด คิวจะเดินต่อหลังจากรอช่วงนี้เท่านั้น",
     "keep_alive_duration": "ระยะเวลาที่เชื่อมต่อ",
-    "keep_alive_simulate_only": "ใช้ได้กับ Quest ที่จำลองด้วยโปรเซสเท่านั้น Quest CDP จะยกเลิกสถานะทันทีที่เสร็จ"
+    "keep_alive_simulate_only": "ใช้ได้กับ Quest ที่จำลองด้วยโปรเซสเท่านั้น Quest CDP จะยกเลิกสถานะทันทีที่เสร็จ",
+    "simulation_discord_version": "Discord client version for simulation",
+    "simulation_discord_version_desc": "Choose the client metadata used by local game simulation. Phoenix profiles stay local and do not connect to or modify Discord.",
+    "simulation_discord_family_phoenix": "Phoenix native client",
+    "simulation_discord_family_electron": "Electron client",
+    "simulation_discord_source_local": "Detected from a local Discord installation",
+    "simulation_discord_source_static": "Static simulation archive",
+    "simulation_discord_family": "Discord client family",
+    "simulation_discord_probe_error": "Local version detection failed. Using the static simulation archive."
   },
   "version": {
     "restart_install_desc": "การเริ่มใหม่เพื่อติดตั้งการอัปเดตจะหยุดภารกิจ การจำลองเกม และเซสชันที่ปล่อยค้างไว้",

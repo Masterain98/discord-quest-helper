@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "啟動輕量級虛擬遊戲程序",
     "tooltip_simulate_2": "視頻任務支援倍速完成",
     "tooltip_simulate_3": "無需 Discord 除錯連接埠",
+    "tooltip_phoenix_title": "Phoenix 模擬模式",
+    "tooltip_phoenix_1": "使用所選 Phoenix 用戶端中繼資料傳送本地 API 心跳",
+    "tooltip_phoenix_2": "不會連線或修改真實 Discord 用戶端",
+    "tooltip_phoenix_3": "開始遊戲任務前選擇 Phoenix 版本",
     "tooltip_heartbeat_title": "心跳模式",
     "tooltip_heartbeat_1": "直接發送 API 心跳（不穩定）",
     "tooltip_heartbeat_2": "視頻任務支援倍速完成",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "任務完成後保持遊戲連線",
     "keep_alive_desc": "模擬遊戲任務完成後，讓遊戲保持連線一段時間再關閉。佇列會在這段等待之後才繼續。",
     "keep_alive_duration": "保持時長",
-    "keep_alive_simulate_only": "僅適用於處理程序模擬任務；CDP 任務完成後會立即結束顯示狀態。"
+    "keep_alive_simulate_only": "僅適用於處理程序模擬任務；CDP 任務完成後會立即結束顯示狀態。",
+    "simulation_discord_version": "模擬使用的 Discord 用戶端版本",
+    "simulation_discord_version_desc": "選擇本地遊戲模擬使用的用戶端中繼資料。Phoenix 設定僅用於本地要求，不會連線或修改真實 Discord。",
+    "simulation_discord_family_phoenix": "Phoenix 原生用戶端",
+    "simulation_discord_family_electron": "Electron 用戶端",
+    "simulation_discord_source_local": "來自本機 Discord 安裝探測",
+    "simulation_discord_source_static": "靜態模擬檔案",
+    "simulation_discord_family": "Discord 用戶端家族",
+    "simulation_discord_probe_error": "本機版本探測失敗，已使用靜態模擬檔案。"
   },
   "version": {
     "restart_install_desc": "重新啟動以安裝更新會停止進行中的任務、遊戲模擬和掛機。",

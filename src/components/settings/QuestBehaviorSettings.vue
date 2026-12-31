@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { AlertTriangle, Check, Copy, FolderOpen, Gamepad2, RotateCw } from 'lucide-vue-next'
+import { computed, onMounted, ref } from 'vue'
+import { AlertTriangle, Check, ChevronDown, Copy, FolderOpen, Gamepad2, RotateCw } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import { invoke } from '@tauri-apps/api/core'
 import { open as openFolderPicker } from '@tauri-apps/plugin-dialog'
@@ -18,9 +18,19 @@ import SettingsSectionCard from './SettingsSectionCard.vue'
 import SettingsStatusPanel from './SettingsStatusPanel.vue'
 import { cn } from '@/lib/utils'
 import { settingToneClass } from './settingTones'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 
 const { t } = useI18n()
 const questsStore = useQuestsStore()
+const selectedSimulationClientVersion = computed(() =>
+  questsStore.simulationClientVersions.find(version => version.id === questsStore.simulationClientVersionId),
+)
 const copied = ref(false)
 const simulationDirectoryError = ref<string | null>(null)
 
@@ -105,6 +115,9 @@ onMounted(() => {
   questsStore.initSimulationPath().catch(() => {
     simulationDirectoryError.value = t('settings.simulation_directory_resolve_error')
   })
+  if (questsStore.gameQuestMode === 'simulate' || questsStore.gameQuestMode === 'phoenix') {
+    void questsStore.refreshSimulationClientProbe()
+  }
 })
 </script>
 
@@ -250,6 +263,57 @@ onMounted(() => {
             {{ t('settings.open_simulation_directory') }}
           </Button>
         </div>
+      </div>
+
+      <div
+        v-if="questsStore.gameQuestMode === 'simulate' || questsStore.gameQuestMode === 'phoenix'"
+        class="ui-recess space-y-3 rounded-xl border border-border/60 p-4"
+        data-settings-search
+        :data-search-label="t('settings.simulation_discord_version')"
+        :data-search-description="t('settings.simulation_discord_version_desc')"
+      >
+        <div>
+          <Label for="simulation-discord-version">{{ t('settings.simulation_discord_version') }}</Label>
+          <p class="mt-1 text-xs text-muted-foreground">{{ t('settings.simulation_discord_version_desc') }}</p>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <button
+              id="simulation-discord-version"
+              type="button"
+              class="ui-input flex h-10 w-full items-center justify-between gap-2 rounded-[0.625rem] border border-input bg-background px-3 py-2 text-left text-sm"
+              :aria-label="t('settings.simulation_discord_version')"
+            >
+              <span class="min-w-0 truncate">{{ selectedSimulationClientVersion?.label }}</span>
+              <ChevronDown class="h-4 w-4 shrink-0 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" class="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto">
+            <DropdownMenuRadioGroup v-model="questsStore.simulationClientVersionId">
+              <DropdownMenuRadioItem
+                v-for="version in questsStore.simulationClientVersions"
+                :key="version.id"
+                :value="version.id"
+              >
+                {{ version.label }}
+              </DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <p class="text-xs text-muted-foreground">
+          {{ selectedSimulationClientVersion?.family === 'phoenix'
+            ? t('settings.simulation_discord_family_phoenix')
+            : t('settings.simulation_discord_family_electron') }}
+          · {{ questsStore.simulationClientVersionId }}
+        </p>
+        <p class="text-xs text-muted-foreground">
+          {{ questsStore.simulationClientSelectionSource === 'local'
+            ? t('settings.simulation_discord_source_local')
+            : t('settings.simulation_discord_source_static') }}
+        </p>
+        <p v-if="questsStore.simulationClientProbeError" class="text-xs text-amber-700 dark:text-amber-300">
+          {{ t('settings.simulation_discord_probe_error') }}
+        </p>
       </div>
 
       <AdvancedDisclosure

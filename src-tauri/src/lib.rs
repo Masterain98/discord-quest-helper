@@ -17,6 +17,7 @@ mod models;
 mod network;
 mod network_media;
 mod notifications;
+mod phoenix_simulation;
 mod platform_capabilities;
 mod quest_completer;
 mod quest_series;
@@ -338,6 +339,7 @@ mod quest_stop_wait_tests {
 async fn auto_detect_token(
     _state: State<'_, AppState>,
     on_progress: Channel<AuthProgress>,
+    simulation_client_version_id: Option<String>,
 ) -> Result<Vec<ExtractedAccount>, String> {
     use crate::logger::{log, LogCategory, LogLevel};
 
@@ -349,6 +351,9 @@ async fn auto_detect_token(
     );
 
     let _ = on_progress.send(AuthProgress::phase(AuthProgressPhase::ExtractingTokens));
+
+    let simulation_profile =
+        resolve_simulation_client_profile(simulation_client_version_id.as_deref())?;
 
     // Extract tokens. Local profile scans and Linux Secret Service access are
     // blocking operations, so keep them off the async command thread.
@@ -390,33 +395,40 @@ async fn auto_detect_token(
     let progress_channel = on_progress.clone();
     let (valid_accounts, last_error) = validate_extracted_tokens(
         tokens,
-        |token, index| async move {
-            log(
-                LogLevel::Debug,
-                LogCategory::TokenExtraction,
-                &format!("Validating token {}", index),
-                None,
-            );
-            let client = DiscordApiClient::new(token.clone())
-                .map_err(|error| format!("Failed to create API client: {error}"))?;
-            match client.get_current_user().await {
-                Ok(user) => {
+        {
+            let simulation_profile = simulation_profile.clone();
+            move |token, index| {
+                let simulation_profile = simulation_profile.clone();
+                async move {
                     log(
-                        LogLevel::Info,
+                        LogLevel::Debug,
                         LogCategory::TokenExtraction,
-                        &format!("Token {} validated successfully", index),
+                        &format!("Validating token {}", index),
                         None,
                     );
-                    Ok(ExtractedAccount { token, user })
-                }
-                Err(error) => {
-                    log(
-                        LogLevel::Warn,
-                        LogCategory::TokenExtraction,
-                        &format!("Token {} validation failed", index),
-                        Some(&error.to_string()),
-                    );
-                    Err(format!("Token validation failed: {error}"))
+                    let client = DiscordApiClient::new(token.clone())
+                        .map_err(|error| format!("Failed to create API client: {error}"))?;
+                    apply_simulation_client_profile(&client, simulation_profile.as_ref());
+                    match client.get_current_user().await {
+                        Ok(user) => {
+                            log(
+                                LogLevel::Info,
+                                LogCategory::TokenExtraction,
+                                &format!("Token {} validated successfully", index),
+                                None,
+                            );
+                            Ok(ExtractedAccount { token, user })
+                        }
+                        Err(error) => {
+                            log(
+                                LogLevel::Warn,
+                                LogCategory::TokenExtraction,
+                                &format!("Token {} validation failed", index),
+                                Some(&error.to_string()),
+                            );
+                            Err(format!("Token validation failed: {error}"))
+                        }
+                    }
                 }
             }
         },
@@ -612,18 +624,47 @@ async fn initialize_candidate_metadata(client: &DiscordApiClient) {
     }
 }
 
+fn resolve_simulation_client_profile(
+    version_id: Option<&str>,
+) -> Result<Option<phoenix_simulation::SimulationClientVersion>, String> {
+    version_id
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| {
+            phoenix_simulation::find_version(value.trim())
+                .ok_or_else(|| format!("Unknown simulation client version: {value}"))
+        })
+        .transpose()
+}
+
+fn apply_simulation_client_profile(
+    client: &DiscordApiClient,
+    profile: Option<&phoenix_simulation::SimulationClientVersion>,
+) {
+    if let Some(profile) = profile {
+        client
+            .candidate_identity()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .set_simulation_client_info(profile);
+    }
+}
+
 /// Login with provided token. Manual credentials are validated before CDP reuse.
 #[tauri::command]
 async fn set_token(
     token: String,
     state: State<'_, AppState>,
     on_progress: Channel<AuthProgress>,
+    simulation_client_version_id: Option<String>,
 ) -> Result<DiscordUser, String> {
     let authentication_generation = state.authentication_generation.capture();
     let _ = on_progress.send(AuthProgress::phase(AuthProgressPhase::PreparingSession));
     let client =
         DiscordApiClient::new(token).map_err(|e| format!("Failed to create API client: {e:#}"))?;
     initialize_candidate_metadata(&client).await;
+    let simulation_profile =
+        resolve_simulation_client_profile(simulation_client_version_id.as_deref())?;
+    apply_simulation_client_profile(&client, simulation_profile.as_ref());
     let _ = on_progress.send(AuthProgress::phase(AuthProgressPhase::ValidatingToken));
     let user = client
         .get_current_user()
@@ -1009,7 +1050,7 @@ impl TryFrom<&str> for PlayActivityTransport {
 
     fn try_from(mode: &str) -> Result<Self, Self::Error> {
         match mode {
-            "simulate" | "heartbeat" => Ok(Self::DirectApi),
+            "simulate" | "phoenix" | "heartbeat" => Ok(Self::DirectApi),
             "cdp" => Ok(Self::Cdp),
             _ => Err(format!("Unsupported PLAY_ACTIVITY mode: {}", mode)),
         }
@@ -1028,6 +1069,10 @@ mod play_activity_transport_tests {
         );
         assert_eq!(
             PlayActivityTransport::try_from("heartbeat"),
+            Ok(PlayActivityTransport::DirectApi)
+        );
+        assert_eq!(
+            PlayActivityTransport::try_from("phoenix"),
             Ok(PlayActivityTransport::DirectApi)
         );
         assert_eq!(
@@ -2558,6 +2603,10 @@ pub fn run() {
             get_ip_info,
             get_debug_info,
             get_runner_info,
+            phoenix_simulation::get_simulation_client_versions,
+            phoenix_simulation::get_simulation_client_probe,
+            phoenix_simulation::set_simulation_client_version,
+            phoenix_simulation::clear_simulation_client_version,
             check_cdp_status,
             fetch_super_properties_cdp,
             fetch_running_games_cdp,
@@ -3048,6 +3097,22 @@ fn get_super_properties_mode() -> serde_json::Value {
 /// Auto-fetch SuperProperties with fallback: CDP -> Remote JS -> Default
 #[tauri::command]
 async fn auto_fetch_super_properties(cdp_port: Option<u16>) -> serde_json::Value {
+    // A selected simulation profile is already a complete local identity.
+    // Avoid probing a real Discord renderer in this mode so Phoenix never
+    // acquires a CDP dependency merely because metadata refresh was requested.
+    {
+        let manager = SUPER_PROPERTIES_MANAGER
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if manager.get_mode() == super_properties::SourceMode::Simulation {
+            return serde_json::json!({
+                "success": true,
+                "mode": manager.get_mode().as_str(),
+                "mode_display": manager.get_mode().display_name(),
+                "build_number": manager.get_build_number()
+            });
+        }
+    }
     let port = cdp_port.unwrap_or(cdp_client::DEFAULT_CDP_PORT);
     let key = {
         let mut manager = SUPER_PROPERTIES_MANAGER

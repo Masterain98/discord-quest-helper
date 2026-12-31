@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "Memunculkan proses permainan palsu yang ringan",
     "tooltip_simulate_2": "Pencarian video mendukung pengganda kecepatan",
     "tooltip_simulate_3": "Tidak diperlukan port debug Discord",
+    "tooltip_phoenix_title": "Phoenix Simulation",
+    "tooltip_phoenix_1": "Uses selected Phoenix client metadata with local API heartbeats",
+    "tooltip_phoenix_2": "Does not connect to or modify a real Discord client",
+    "tooltip_phoenix_3": "Choose a Phoenix version before starting a game quest",
     "tooltip_heartbeat_title": "Mode Detak Jantung",
     "tooltip_heartbeat_1": "Mengirim detak jantung langsung API (tidak stabil)",
     "tooltip_heartbeat_2": "Pencarian video mendukung pengganda kecepatan",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "Tetap terhubung setelah Quest selesai",
     "keep_alive_desc": "Setelah Quest game tersimulasi selesai, game tetap terhubung selama beberapa waktu sebelum ditutup. Antrean berlanjut hanya setelah jeda ini.",
     "keep_alive_duration": "Durasi terhubung",
-    "keep_alive_simulate_only": "Hanya berlaku untuk Quest simulasi proses; Quest CDP memutus presence begitu selesai."
+    "keep_alive_simulate_only": "Hanya berlaku untuk Quest simulasi proses; Quest CDP memutus presence begitu selesai.",
+    "simulation_discord_version": "Discord client version for simulation",
+    "simulation_discord_version_desc": "Choose the client metadata used by local game simulation. Phoenix profiles stay local and do not connect to or modify Discord.",
+    "simulation_discord_family_phoenix": "Phoenix native client",
+    "simulation_discord_family_electron": "Electron client",
+    "simulation_discord_source_local": "Detected from a local Discord installation",
+    "simulation_discord_source_static": "Static simulation archive",
+    "simulation_discord_family": "Discord client family",
+    "simulation_discord_probe_error": "Local version detection failed. Using the static simulation archive."
   },
   "version": {
     "restart_install_desc": "Memulai ulang untuk memasang pembaruan akan menghentikan misi, simulasi gim, dan sesi idle yang aktif.",

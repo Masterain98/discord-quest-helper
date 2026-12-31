@@ -113,6 +113,20 @@ describe('auth login quest mode selection', () => {
     expect(mocks.questsStore.gameQuestMode).toBe('simulate')
   })
 
+  it('passes the selected simulation client profile through token extraction and login', async () => {
+    mocks.autoDetectToken.mockResolvedValue([{ token: 'detected-token', user }])
+    const authStore = useAuthStore()
+
+    await expect(authStore.tryAutoDetect(undefined, undefined, 'phoenix-2.0.102170')).resolves.toBe(true)
+
+    expect(mocks.autoDetectToken).toHaveBeenCalledWith(undefined, 'phoenix-2.0.102170')
+    expect(mocks.setToken).toHaveBeenCalledWith(
+      'detected-token',
+      expect.any(Function),
+      'phoenix-2.0.102170',
+    )
+  })
+
   it('clears the backend identity after stopping work during logout', async () => {
     const auth = useAuthStore()
     await auth.loginWithToken('token-value')

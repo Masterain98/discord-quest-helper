@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import type { Quest, QuestSeries, DetectableGame, DesktopClientArg, ExcludedQuest, GameIdleDuration, GameQuestMode, PlatformCapabilities } from '@/api/tauri'
+import type { Quest, QuestSeries, DetectableGame, DesktopClientArg, ExcludedQuest, GameIdleDuration, GameQuestMode, PlatformCapabilities, SimulationClientFamily, SimulationClientVersion, SimulationClientProbe } from '@/api/tauri'
 import { firstProgressValue, firstStartableTask, getQuestKind, isVideoTask, playActivityProgressPercentage } from '@/utils/questTasks'
 import { canQueueGroupMember } from '@/utils/questGroups'
 import { clampGameIdleDuration, loadGameIdleDuration, resolveGameIdleDuration } from '@/utils/durationSetting'
@@ -8,6 +8,11 @@ import { resolveSimulationExecutable } from '@/utils/executables'
 import { commandErrorMessage } from '@/utils/commandError'
 import { QuestNotifications, notificationRewardImage, estimatedCompletionAt } from '@/utils/questNotifications'
 import { dispatchNotification } from '@/api/notifications'
+import {
+  DEFAULT_SIMULATION_CLIENT_VERSION_ID,
+  SIMULATION_CLIENT_VERSIONS,
+  simulationClientVersionById,
+} from '@/config/simulationClientVersions'
 
 /** Quest with optional pre-selected executable name for batch game quest processing */
 interface QueueItem extends Quest {
@@ -65,9 +70,11 @@ import {
   getVirtualCurrencyBalance,
   getVirtualCurrencyTotalRedeemed,
   getPlatformCapabilities,
+  getSimulationClientProbe,
   startGameSimulationUsage,
   stopGameSimulationUsage,
 } from '@/api/tauri'
+import { invoke } from '@tauri-apps/api/core'
 import { appLocalDataDir, join } from '@tauri-apps/api/path'
 import { emit } from '@tauri-apps/api/event'
 
@@ -75,6 +82,8 @@ import { emit } from '@tauri-apps/api/event'
 // localStorage keys
 const STORAGE_SPEED_KEY = 'questHelper_speedMultiplier'
 const STORAGE_SIMULATION_PATH_KEY = 'questHelper_simulationPath'
+const STORAGE_SIMULATION_CLIENT_VERSION_KEY = 'questHelper_simulationClientVersion'
+const STORAGE_SIMULATION_CLIENT_FAMILY_KEY = 'questHelper_simulationClientFamily'
 
 export const useQuestsStore = defineStore('quests', () => {
   const notifications = new QuestNotifications(event => {
@@ -118,6 +127,145 @@ export const useQuestsStore = defineStore('quests', () => {
   // asynchronous default is resolved lazily by initSimulationPath().
   const simulationPath = ref(localStorage.getItem(STORAGE_SIMULATION_PATH_KEY) ?? '')
   let simulationPathRevision = 0
+
+  const savedSimulationClientVersion = localStorage.getItem(STORAGE_SIMULATION_CLIENT_VERSION_KEY)
+  const savedSimulationClientFamily = localStorage.getItem(STORAGE_SIMULATION_CLIENT_FAMILY_KEY)
+  const simulationClientFamily = ref<SimulationClientFamily>(
+    savedSimulationClientFamily === 'phoenix' ? 'phoenix' : 'electron',
+  )
+  const simulationClientVersionId = ref(
+    (simulationClientVersionById(savedSimulationClientVersion ?? '')
+      || savedSimulationClientVersion?.startsWith('local-'))
+      ? savedSimulationClientVersion!
+      : DEFAULT_SIMULATION_CLIENT_VERSION_ID,
+  )
+  const detectedSimulationClientVersions = ref<SimulationClientVersion[]>([])
+  const simulationClientSource = ref<SimulationClientProbe['source']>('static')
+  const simulationClientProbeError = ref<string | null>(null)
+  const simulationClientProbePaths = ref<string[]>([])
+  const simulationClientVersions = computed<SimulationClientVersion[]>(() => {
+    const localKeys = new Set(
+      detectedSimulationClientVersions.value.map(version => `${version.family}:${version.clientVersion}`),
+    )
+    const builtIn = SIMULATION_CLIENT_VERSIONS
+      .filter(version => !localKeys.has(`${version.family}:${version.clientVersion}`))
+      .map(version => ({
+        ...version,
+        label: version.label.endsWith('(built-in)') ? version.label : `${version.label} (built-in)`,
+      }))
+    return [...detectedSimulationClientVersions.value, ...builtIn]
+  })
+  const simulationClientSelectionSource = computed<'local' | 'static'>(() =>
+    detectedSimulationClientVersions.value.some(version => version.id === simulationClientVersionId.value)
+      ? 'local'
+      : 'static',
+  )
+
+  function simulationClientVersionByCurrentId(versionId: string): SimulationClientVersion | undefined {
+    return simulationClientVersions.value.find(version => version.id === versionId)
+  }
+
+  function resolveSimulationClientFamily(family: SimulationClientFamily): SimulationClientVersion {
+    const versions = simulationClientVersions.value.filter(version => version.family === family)
+    const parts = (version: string) => version.split('.').map(component => Number(component) || 0)
+    const compare = (left: SimulationClientVersion, right: SimulationClientVersion) => {
+      const a = parts(left.clientVersion)
+      const b = parts(right.clientVersion)
+      for (let index = 0; index < Math.max(a.length, b.length); index++) {
+        if ((a[index] ?? 0) !== (b[index] ?? 0)) return (b[index] ?? 0) - (a[index] ?? 0)
+      }
+      return left.id.localeCompare(right.id)
+    }
+    const local = versions
+      .filter(version => version.id.startsWith('local-'))
+      .sort(compare)[0]
+    return local ?? versions.sort(compare)[0] ?? SIMULATION_CLIENT_VERSIONS.find(version => version.family === family)!
+  }
+
+  const resolvedSimulationClientVersion = computed(() => (
+    resolveSimulationClientFamily(simulationClientFamily.value)
+  ))
+  const resolvedSimulationClientSource = computed<'local' | 'static'>(() => (
+    resolvedSimulationClientVersion.value.id.startsWith('local-') ? 'local' : 'static'
+  ))
+
+  function setSimulationClientFamily(family: SimulationClientFamily): void {
+    simulationClientFamily.value = family
+    simulationClientVersionId.value = resolveSimulationClientFamily(family).id
+  }
+
+  function selectSimulationClientFamily(family: SimulationClientFamily): SimulationClientVersion {
+    const selected = resolveSimulationClientFamily(family)
+    simulationClientVersionId.value = selected.id
+    return selected
+  }
+
+  function setSimulationClientVersionId(versionId: string): void {
+    if (!simulationClientVersionByCurrentId(versionId)) {
+      throw new Error(`Unknown simulation client version: ${versionId}`)
+    }
+    simulationClientVersionId.value = versionId
+  }
+
+  async function applySimulationClientVersion(): Promise<SimulationClientVersion> {
+    const selected = simulationClientVersionByCurrentId(simulationClientVersionId.value)
+    if (!selected) {
+      throw new Error(`Unknown simulation client version: ${simulationClientVersionId.value}`)
+    }
+    return selected
+  }
+
+  async function refreshSimulationClientProbe(): Promise<SimulationClientProbe> {
+    try {
+      const probe = await getSimulationClientProbe()
+      detectedSimulationClientVersions.value = probe.profiles
+      simulationClientSource.value = probe.source
+      simulationClientProbeError.value = probe.error
+      simulationClientProbePaths.value = probe.paths
+      if (probe.primaryVersionId && !savedSimulationClientVersion) {
+        simulationClientVersionId.value = probe.primaryVersionId
+      } else if (
+        savedSimulationClientVersion?.startsWith('local-')
+        && !probe.profiles.some(profile => profile.id === savedSimulationClientVersion)
+      ) {
+        simulationClientVersionId.value = DEFAULT_SIMULATION_CLIENT_VERSION_ID
+      } else if (savedSimulationClientVersion) {
+        const saved = SIMULATION_CLIENT_VERSIONS.find(version => version.id === savedSimulationClientVersion)
+        const localReplacement = saved && probe.profiles.find(profile => (
+          profile.family === saved.family && profile.clientVersion === saved.clientVersion
+        ))
+        if (localReplacement) simulationClientVersionId.value = localReplacement.id
+      }
+      return probe
+    } catch (cause) {
+      simulationClientSource.value = 'static'
+      simulationClientProbeError.value = cause instanceof Error ? cause.message : String(cause)
+      simulationClientProbePaths.value = []
+      return {
+        profiles: [],
+        source: 'static',
+        primaryVersionId: null,
+        paths: [],
+        error: simulationClientProbeError.value,
+      }
+    }
+  }
+
+  async function syncSimulationClientVersion(): Promise<SimulationClientVersion> {
+    if (simulationClientSource.value === 'static' && !simulationClientProbeError.value) {
+      await refreshSimulationClientProbe()
+    }
+    const selected = await applySimulationClientVersion()
+    try {
+      return await invoke<SimulationClientVersion>('set_simulation_client_version', {
+        versionId: selected.id,
+      })
+    } catch {
+      // Browser-only previews and unit tests do not have the Rust bridge. The
+      // native runtime validates and applies the same profile before requests.
+      return selected
+    }
+  }
 
   const activeQuestId = ref<string | null>(null)
   const completingQuestId = ref<string | null>(null)
@@ -163,6 +311,7 @@ export const useQuestsStore = defineStore('quests', () => {
   const savedGameQuestMode = localStorage.getItem(STORAGE_GAME_QUEST_MODE_KEY)
   const gameQuestMode = ref<GameQuestMode>(
     savedGameQuestMode === 'heartbeat' ? 'heartbeat'
+    : savedGameQuestMode === 'phoenix' ? 'phoenix'
     : savedGameQuestMode === 'cdp' ? 'cdp'
     : 'simulate'
   )
@@ -329,6 +478,9 @@ export const useQuestsStore = defineStore('quests', () => {
   // Persist game quest mode changes
   watch(gameQuestMode, (newMode) => {
     localStorage.setItem(STORAGE_GAME_QUEST_MODE_KEY, newMode)
+    if (newMode !== 'phoenix') {
+      void invoke('clear_simulation_client_version').catch(() => undefined)
+    }
   })
 
   // Persist CDP port changes
@@ -338,6 +490,14 @@ export const useQuestsStore = defineStore('quests', () => {
 
   watch(desktopClient, (client) => {
     localStorage.setItem(STORAGE_DESKTOP_CLIENT_KEY, client)
+  })
+
+  watch(simulationClientVersionId, (versionId) => {
+    localStorage.setItem(STORAGE_SIMULATION_CLIENT_VERSION_KEY, versionId)
+  })
+
+  watch(simulationClientFamily, family => {
+    localStorage.setItem(STORAGE_SIMULATION_CLIENT_FAMILY_KEY, family)
   })
 
   watch(showOrbsBalance, (enabled) => {
@@ -947,6 +1107,9 @@ export const useQuestsStore = defineStore('quests', () => {
     try {
       const progressPct = (secondsNeeded > 0) ? (initialProgress / secondsNeeded) * 100 : 0
 
+      if (gameQuestMode.value === 'phoenix') {
+        await syncSimulationClientVersion()
+      }
       if (gameQuestMode.value === 'cdp') {
         // CDP mode: use Discord's internal api.post() for video progress
         await startCdpQuest(questId, 'video', '', '', secondsNeeded, initialProgress, cdpPort.value)
@@ -983,6 +1146,9 @@ export const useQuestsStore = defineStore('quests', () => {
     startingQuestId.value = questId
     try {
       const progressPct = (secondsNeeded > 0) ? (initialProgress / secondsNeeded) * 100 : 0
+      if (gameQuestMode.value === 'phoenix') {
+        await syncSimulationClientVersion()
+      }
       await startStreamQuest(questId, streamKey, secondsNeeded, progressPct)
       if (!canContinueStart(startEpoch)) {
         await restoreInterruptedQuest(questId, 'stream', progressPct, secondsNeeded, notificationEpoch)
@@ -1023,7 +1189,9 @@ export const useQuestsStore = defineStore('quests', () => {
         quest.id, 'game', progressPct, secondsNeeded, notificationEpoch, { startHistory, executable }
       )
 
-      // Check mode: 'cdp' uses CDP injection, 'heartbeat' uses direct API calls, 'simulate' runs fake game
+      // Phoenix uses the selected local client profile with direct API calls.
+      // The legacy heartbeat and Electron-compatible process paths remain
+      // separate for existing installations.
       if (gameQuestMode.value === 'cdp') {
         // CDP mode - inject into Discord client, no game simulation needed
         console.log(`Starting game quest via CDP for AppID: ${appId}`)
@@ -1035,6 +1203,28 @@ export const useQuestsStore = defineStore('quests', () => {
           secondsNeeded,
           initialProgress,
           cdpPort.value
+        )
+        if (!canContinueStart(startEpoch)) {
+          await restore()
+          return
+        }
+
+        activeQuestId.value = quest.id
+        activeQuestType.value = 'game'
+        activeQuestProgress.value = progressPct
+        activeQuestTargetDuration.value = secondsNeeded
+
+        startProgressSimulation(1.0)
+        setupListeners()
+
+      } else if (gameQuestMode.value === 'phoenix') {
+        console.log(`Starting Phoenix simulation for AppID: ${appId}`)
+        await syncSimulationClientVersion()
+        await startGameHeartbeatQuest(
+          quest.id,
+          appId,
+          secondsNeeded,
+          progressPct
         )
         if (!canContinueStart(startEpoch)) {
           await restore()
@@ -1076,6 +1266,10 @@ export const useQuestsStore = defineStore('quests', () => {
 
       } else {
         // Simulate mode - original behavior
+        // Keep the legacy process simulator's request identity aligned with
+        // the selected local profile while preserving the existing process/RPC
+        // flow.
+        await syncSimulationClientVersion()
         // 2. Fetch detectable games to find executable name
         // Use cached list if available
         const gamesList = await getDetectableGames()
@@ -1314,6 +1508,9 @@ export const useQuestsStore = defineStore('quests', () => {
 
       if (gameQuestMode.value === 'cdp' && !cdpAvailable.value) {
         throw new Error('CDP mode is selected but Discord CDP is not available')
+      }
+      if (gameQuestMode.value === 'phoenix') {
+        await syncSimulationClientVersion()
       }
 
       const progressPct = playActivityProgressPercentage(initialProgress, secondsNeeded)
@@ -2238,6 +2435,22 @@ export const useQuestsStore = defineStore('quests', () => {
     initSimulationPath,
     setSimulationPath,
     resetSimulationPath,
+    simulationClientVersions,
+    resolveSimulationClientFamily,
+    simulationClientFamily,
+    setSimulationClientFamily,
+    resolvedSimulationClientVersion,
+    resolvedSimulationClientSource,
+    selectSimulationClientFamily,
+    simulationClientSource,
+    simulationClientSelectionSource,
+    simulationClientProbeError,
+    simulationClientProbePaths,
+    refreshSimulationClientProbe,
+    simulationClientVersionId,
+    setSimulationClientVersionId,
+    applySimulationClientVersion,
+    syncSimulationClientVersion,
     activityCheckpointMin,
     activityCheckpointMax,
     postQuestKeepAliveEnabled,
