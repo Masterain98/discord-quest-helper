@@ -105,10 +105,12 @@ pub fn set_simulation_client_version(
 
 #[tauri::command]
 pub fn clear_simulation_client_version() {
-    crate::SUPER_PROPERTIES_MANAGER
+    let mut manager = crate::SUPER_PROPERTIES_MANAGER
         .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .clear_simulation_client_info();
+        .unwrap_or_else(|error| error.into_inner());
+    if manager.get_mode() == crate::super_properties::SourceMode::Simulation {
+        manager.clear_simulation_client_info();
+    }
 }
 
 fn probe_local_clients() -> SimulationClientProbe {

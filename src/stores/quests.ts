@@ -44,6 +44,7 @@ export type QueuePauseReason =
   | 'cdp_restart_required'
   | 'authentication_required'
   | 'refresh_failed'
+  | 'quest_error'
   | 'discord_rpc_unavailable'
 import {
   getQuestsFull,
@@ -1306,10 +1307,6 @@ export const useQuestsStore = defineStore('quests', () => {
 
       } else {
         // Simulate mode - original behavior
-        // Keep the legacy process simulator's request identity aligned with
-        // the selected local profile while preserving the existing process/RPC
-        // flow.
-        await syncSimulationClientVersion()
         // 2. Fetch detectable games to find executable name
         // Use cached list if available
         const gamesList = await getDetectableGames()
@@ -1358,6 +1355,13 @@ export const useQuestsStore = defineStore('quests', () => {
           return
         }
         const exeName = resolution.executable.name
+
+        // Commit the selected request identity only after the host and game
+        // executable have passed compatibility checks. Unsupported process
+        // simulations therefore cannot leave a Phoenix/Electron identity
+        // behind for a later request.
+        await syncSimulationClientVersion()
+        if (!canContinueStart(startEpoch)) return
 
         console.log(`Starting simulated game for ${game.name} (${exeName})...`)
 
@@ -1426,6 +1430,9 @@ export const useQuestsStore = defineStore('quests', () => {
     } catch (e) {
       if (!canContinueStart(startEpoch)) return
       error.value = e instanceof Error ? e.message : String(e)
+      if (gameQuestMode.value === 'simulate' && !activeQuestId.value) {
+        await invoke('clear_simulation_client_version').catch(() => undefined)
+      }
       // Clean up if started (only for simulate mode)
       if (activeGameExe.value) {
         const executable = activeGameExe.value
@@ -1833,6 +1840,7 @@ export const useQuestsStore = defineStore('quests', () => {
       if (!listenedQuestId || activeQuestId.value !== listenedQuestId) return
       notifications.failed()
       console.log('Received quest-error event:', err)
+      const failedQueuedQuest = isQueueRunning.value && questQueue.value[0]?.id === listenedQuestId
       // An errored quest is not a completed one; drop any pending keep-alive.
       cancelKeepAlive()
       const failedExecutable = activeGameExe.value
@@ -1848,9 +1856,16 @@ export const useQuestsStore = defineStore('quests', () => {
       activeQuestTargetDuration.value = 0
       activeGameExe.value = null
       localProgress.value = 0
+      startingQuestId.value = null
+      completingQuestId.value = null
       stopProgressSimulation()
 
       cleanupListeners()
+      if (failedQueuedQuest) {
+        questQueue.value.splice(0, 1)
+        isQueueRunning.value = false
+        queuePauseReason.value = 'quest_error'
+      }
     }).then((unlisten) => {
       errorUnlisten = unlisten
       console.log('Quest error listener ready')

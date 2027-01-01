@@ -767,7 +767,7 @@ impl XSuperPropertiesManager {
     }
 
     pub fn accept_cdp(&mut self, snapshot: &cdp::Snapshot) -> Result<(), &'static str> {
-        if self.local_mode == SourceMode::Simulation {
+        if self.source_mode == SourceMode::Simulation {
             // Phoenix simulation owns its local identity. A diagnostic CDP
             // refresh must not replace it with metadata from a real client.
             return Ok(());
@@ -1742,6 +1742,34 @@ mod tests {
                     .as_u128();
             assert_eq!(signature & CLIENT_MOD_DETECTION_BITS, 0);
         }
+    }
+
+    #[test]
+    fn cdp_snapshot_can_replace_a_stale_simulation_candidate() {
+        let mut manager = XSuperPropertiesManager::new();
+        let profile = SimulationClientMetadata {
+            id: "phoenix-2.0.102170".into(),
+            family: "phoenix".into(),
+            label: "Phoenix 2.0.102170".into(),
+            client_version: "2.0.102170".into(),
+            client_build_number: 698224,
+            native_build_number: 102170,
+            chrome_version: None,
+            electron_version: None,
+            browser_version: PHOENIX_2_0_102170_BROWSER_VERSION.into(),
+        };
+        manager.set_simulation_client_info(&profile);
+        manager.account_id = Some("account-a".into());
+        let captured = snapshot("account-a", "renderer-cdp");
+        manager.set_from_cdp(&captured.base64, &captured.decoded);
+
+        manager.accept_cdp(&captured).unwrap();
+
+        assert_eq!(manager.get_mode(), SourceMode::Cdp);
+        assert_eq!(
+            manager.get_super_properties().client_version.as_deref(),
+            captured.decoded["client_version"].as_str()
+        );
     }
 
     #[test]

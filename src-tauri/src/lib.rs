@@ -3114,19 +3114,22 @@ async fn auto_fetch_super_properties(cdp_port: Option<u16>) -> serde_json::Value
         }
     }
     let port = cdp_port.unwrap_or(cdp_client::DEFAULT_CDP_PORT);
-    let key = {
+    let (key, initial_mode) = {
         let mut manager = SUPER_PROPERTIES_MANAGER
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         manager.cdp_port = Some(port);
-        manager.session_key.clone()
+        (manager.session_key.clone(), manager.get_mode())
     };
     let captured = super_properties::cdp::refresh(port).await;
     {
         let mut manager = SUPER_PROPERTIES_MANAGER
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if manager.session_key != key {
+        // The session key and active source are checked together after the
+        // renderer await. A login or mode switch during refresh must own the
+        // identity and prevent an old capture from replacing it.
+        if manager.session_key != key || manager.get_mode() != initial_mode {
             return serde_json::json!({"success":false,"mode":manager.get_mode().as_str(),"mode_display":manager.get_mode().display_name(),"build_number":manager.get_build_number()});
         }
         match captured {
@@ -3138,17 +3141,25 @@ async fn auto_fetch_super_properties(cdp_port: Option<u16>) -> serde_json::Value
             Err(_) => manager.use_local(Some("cdp_unavailable".into())),
         }
     }
-    let needs_remote = SUPER_PROPERTIES_MANAGER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get_mode()
-        != super_properties::SourceMode::Cdp;
+    let needs_remote = {
+        let manager = SUPER_PROPERTIES_MANAGER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        manager.session_key == key
+            && manager.get_mode() == initial_mode
+            && manager.get_mode() != super_properties::SourceMode::Cdp
+            && manager.get_mode() != super_properties::SourceMode::Simulation
+    };
     if needs_remote {
         if let Ok(build) = token_extractor::fetch_build_number_from_discord().await {
             let mut manager = SUPER_PROPERTIES_MANAGER
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if manager.session_key == key {
+            if manager.session_key == key
+                && manager.get_mode() == initial_mode
+                && manager.get_mode() != super_properties::SourceMode::Simulation
+                && manager.get_mode() != super_properties::SourceMode::Cdp
+            {
                 manager.set_from_remote_js(build);
             }
         }

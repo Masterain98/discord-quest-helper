@@ -5,6 +5,7 @@ import { useQuestsStore } from './quests'
 
 const mocks = vi.hoisted(() => ({
   onQuestComplete: vi.fn(),
+  onQuestError: vi.fn(),
   stopGameSimulationUsage: vi.fn(),
   getPlatformCapabilities: vi.fn(),
   startVideoQuest: vi.fn(),
@@ -23,7 +24,7 @@ vi.mock('@/api/tauri', () => ({
   forceVideoProgress: mocks.forceVideoProgress,
   onQuestProgress: vi.fn().mockResolvedValue(() => undefined),
   onQuestComplete: mocks.onQuestComplete,
-  onQuestError: vi.fn().mockResolvedValue(() => undefined),
+  onQuestError: mocks.onQuestError,
   stopGameSimulationUsage: mocks.stopGameSimulationUsage,
   getQuestsFull: mocks.getQuestsFull,
 }))
@@ -55,6 +56,7 @@ function quest(id: string, taskType = 'WATCH_VIDEO'): Quest {
 
 describe('queued quest completion', () => {
   let complete!: () => Promise<void>
+  let fail!: (error: string) => Promise<void>
 
   beforeEach(() => {
     vi.stubGlobal('localStorage', storage())
@@ -73,6 +75,10 @@ describe('queued quest completion', () => {
     mocks.forceVideoProgress.mockResolvedValue(undefined)
     mocks.onQuestComplete.mockImplementation(async (callback: () => Promise<void>) => {
       complete = callback
+      return () => undefined
+    })
+    mocks.onQuestError.mockImplementation(async (callback: (error: string) => Promise<void>) => {
+      fail = callback
       return () => undefined
     })
     mocks.stopGameSimulationUsage.mockResolvedValue(undefined)
@@ -140,6 +146,19 @@ describe('queued quest completion', () => {
     expect(store.activeQuestId).toBe('first')
     expect(store.error).toContain('history disk full')
     expect(mocks.dispatchNotification.mock.calls.filter(([event]) => event.kind === 'quest_completed')).toHaveLength(1)
+  })
+
+  it('removes a failed queue head and pauses with a recoverable queue reason', async () => {
+    const store = await queuedStore()
+
+    await fail('native quest failure')
+
+    expect(store.questQueue.map(item => item.id)).toEqual(['second'])
+    expect(store.isQueueRunning).toBe(false)
+    expect(store.queuePauseReason).toBe('quest_error')
+    expect(store.activeQuestId).toBeNull()
+    expect(store.activeQuestType).toBeNull()
+    expect(store.error).toBe('native quest failure')
   })
 
   it('sends start only after native startup succeeds and never on failure', async () => {
