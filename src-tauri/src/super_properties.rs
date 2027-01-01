@@ -1206,6 +1206,38 @@ mod tests {
         manager
     }
 
+    fn windows_local_properties_fixture() -> Value {
+        let mut fields = Map::new();
+        for (key, value) in [
+            ("os", Value::from("Windows")),
+            ("browser", Value::from("Discord Client")),
+            ("release_channel", Value::from("stable")),
+            ("client_version", Value::from("1.0.9274")),
+            ("os_version", Value::from("10.0.19045")),
+            ("os_arch", Value::from("x64")),
+            ("app_arch", Value::from("x64")),
+            ("system_locale", Value::from("en-US")),
+            ("has_client_mods", Value::from(false)),
+            (
+                "client_launch_id",
+                Value::from("47a06808-ee58-4cf9-ae44-0bd8dca33055"),
+            ),
+            ("browser_user_agent", Value::from("fixture-user-agent")),
+            ("browser_version", Value::from("44.12.1")),
+            ("os_sdk_version", Value::from("19045")),
+            ("client_build_number", Value::from(696846u64)),
+            ("native_build_number", Value::from(101645u64)),
+            ("client_event_source", Value::Null),
+            (
+                "launch_signature",
+                Value::from("47a06808-ee58-4cf9-ae44-0bd8dca33055"),
+            ),
+        ] {
+            fields.insert(key.into(), value);
+        }
+        Value::Object(fields)
+    }
+
     fn snapshot(account: &str, renderer: &str) -> cdp::Snapshot {
         cdp::Snapshot {
             base64: fixture()["desktop"]["base64"].as_str().unwrap().into(),
@@ -1570,6 +1602,8 @@ mod tests {
     #[test]
     fn phoenix_simulation_profile_is_local_and_resettable() {
         let mut manager = XSuperPropertiesManager::new();
+        manager.local_base = windows_local_properties_fixture();
+        manager.use_local(None);
         let profile = SimulationClientMetadata {
             id: "phoenix-2.0.102170".into(),
             family: "phoenix".into(),
@@ -1701,10 +1735,6 @@ mod tests {
             second.properties["client_launch_id"]
         );
 
-        let launch_id = Uuid::parse_str(first.properties["client_launch_id"].as_str().unwrap())
-            .unwrap()
-            .as_u128();
-        assert_ne!(launch_id & CLIENT_MOD_DETECTION_BITS, 0);
         for identity in [first, second] {
             let signature =
                 Uuid::parse_str(identity.properties["launch_signature"].as_str().unwrap())

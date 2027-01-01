@@ -431,15 +431,16 @@ mod tests {
 
     #[test]
     fn local_paths_map_to_electron_and_phoenix_profiles() {
-        let electron =
-            family_and_version(Path::new(r"C:\Users\Test\Discord\app-1.0.9274\Discord.exe"))
-                .expect("Electron path");
+        let electron_path = Path::new("fixture")
+            .join("app-1.0.9274")
+            .join("Discord.exe");
+        let electron = family_and_version(&electron_path).expect("Electron path");
         assert_eq!(electron, ("electron", Some("1.0.9274".into())));
 
-        let phoenix = family_and_version(Path::new(
-            r"C:\Users\Test\Discord\phoenix-2.0.102170\Discord.exe",
-        ))
-        .expect("Phoenix path");
+        let phoenix_path = Path::new("fixture")
+            .join("phoenix-2.0.102170")
+            .join("Discord.exe");
+        let phoenix = family_and_version(&phoenix_path).expect("Phoenix path");
         assert_eq!(phoenix, ("phoenix", Some("2.0.102170".into())));
     }
 

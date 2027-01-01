@@ -376,12 +376,10 @@ pub(crate) fn terminate(channel: Option<DiscordChannel>) -> Result<(), LaunchErr
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    first_error.map_or_else(
-        || {
-            Err(LaunchError::ShutdownTimeout {
-                timeout: TERMINATE_GRACE,
-            })
-        },
+    first_error.map_or(
+        Err(LaunchError::ShutdownTimeout {
+            timeout: TERMINATE_GRACE,
+        }),
         Err,
     )
 }

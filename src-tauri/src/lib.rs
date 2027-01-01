@@ -1045,10 +1045,10 @@ enum PlayActivityTransport {
     Cdp,
 }
 
-impl TryFrom<&str> for PlayActivityTransport {
-    type Error = String;
+impl core::str::FromStr for PlayActivityTransport {
+    type Err = String;
 
-    fn try_from(mode: &str) -> Result<Self, Self::Error> {
+    fn from_str(mode: &str) -> Result<Self, Self::Err> {
         match mode {
             "simulate" | "phoenix" | "heartbeat" => Ok(Self::DirectApi),
             "cdp" => Ok(Self::Cdp),
@@ -1064,22 +1064,22 @@ mod play_activity_transport_tests {
     #[test]
     fn maps_supported_frontend_modes_to_a_transport() {
         assert_eq!(
-            PlayActivityTransport::try_from("simulate"),
+            "simulate".parse::<PlayActivityTransport>(),
             Ok(PlayActivityTransport::DirectApi)
         );
         assert_eq!(
-            PlayActivityTransport::try_from("heartbeat"),
+            "heartbeat".parse::<PlayActivityTransport>(),
             Ok(PlayActivityTransport::DirectApi)
         );
         assert_eq!(
-            PlayActivityTransport::try_from("phoenix"),
+            "phoenix".parse::<PlayActivityTransport>(),
             Ok(PlayActivityTransport::DirectApi)
         );
         assert_eq!(
-            PlayActivityTransport::try_from("cdp"),
+            "cdp".parse::<PlayActivityTransport>(),
             Ok(PlayActivityTransport::Cdp)
         );
-        assert!(PlayActivityTransport::try_from("unknown").is_err());
+        assert!("unknown".parse::<PlayActivityTransport>().is_err());
     }
 }
 
@@ -1098,7 +1098,7 @@ async fn start_play_activity_quest(
     state: State<'_, AppState>,
     app_handle: tauri::AppHandle,
 ) -> Result<(), String> {
-    let transport = PlayActivityTransport::try_from(mode.as_str())?;
+    let transport = mode.parse::<PlayActivityTransport>()?;
     if heartbeat_interval == 0 {
         return Err("PLAY_ACTIVITY heartbeat interval must be greater than zero".to_string());
     }
