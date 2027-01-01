@@ -237,7 +237,7 @@ fn known_discord_roots() -> Vec<PathBuf> {
             }
         }
         if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
-            add(PathBuf::from(config).join("discord"));
+            add(PathBuf::from(&config).join("discord"));
             add(PathBuf::from(config).join("Discord"));
         }
         if let Some(path) = std::env::var_os("PATH") {
