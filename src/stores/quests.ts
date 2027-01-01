@@ -251,7 +251,9 @@ export const useQuestsStore = defineStore('quests', () => {
       simulationClientProbePaths.value = probe.paths
       const selectionChangedDuringProbe = simulationClientVersionId.value !== selectedIdBeforeProbe
         || simulationClientSelectionRevision !== selectionRevisionBeforeProbe
-      const selectedBeforeProbe = mergedSimulationClientVersionById(selectedIdBeforeProbe)
+      const selectedBeforeProbe = mergedSimulationClientVersionById(
+        selectionChangedDuringProbe ? simulationClientVersionId.value : selectedIdBeforeProbe,
+      )
       const primary = probe.primaryVersionId
         ? mergedSimulationClientVersionById(probe.primaryVersionId)
         : undefined
@@ -319,9 +321,11 @@ export const useQuestsStore = defineStore('quests', () => {
         const applied = await invoke<SimulationClientVersion>('set_simulation_client_version', {
           versionId: selected.id,
         })
+        appliedSimulationClientVersionId = applied.id
         if (simulationClientVersionId.value === selected.id) return applied
       } catch (cause) {
         if (isTauri()) throw cause
+        appliedSimulationClientVersionId = selected.id
         return selected
       }
     }
@@ -341,6 +345,9 @@ export const useQuestsStore = defineStore('quests', () => {
     await invoke('clear_simulation_client_version', {
       expectedClientId: profileId,
     }).catch(() => undefined)
+    if (appliedSimulationClientVersionId === profileId) {
+      appliedSimulationClientVersionId = undefined
+    }
   }
 
   const activeQuestId = ref<string | null>(null)
@@ -556,8 +563,11 @@ export const useQuestsStore = defineStore('quests', () => {
     localStorage.setItem(STORAGE_GAME_QUEST_MODE_KEY, newMode)
     if (newMode !== 'phoenix') {
       const generation = ++simulationClearGeneration
-      const expectedClientId = simulationClientVersionId.value
+      const expectedClientId = appliedSimulationClientVersionId ?? simulationClientVersionId.value
       void invoke('clear_simulation_client_version', { expectedClientId }).then(() => {
+        if (appliedSimulationClientVersionId === expectedClientId) {
+          appliedSimulationClientVersionId = undefined
+        }
         if (generation !== simulationClearGeneration && gameQuestMode.value === 'phoenix') {
           void syncSimulationClientVersion().catch(() => undefined)
         }
@@ -667,6 +677,7 @@ export const useQuestsStore = defineStore('quests', () => {
   let completionClaimedFor: string | null = null
   let errorClaimedFor: string | null = null
   let simulationClearGeneration = 0
+  let appliedSimulationClientVersionId: string | undefined
 
   // Simulation internal vars
   let simAnimationFrame: number | null = null
@@ -1271,6 +1282,7 @@ export const useQuestsStore = defineStore('quests', () => {
     startingQuestId.value = quest.id
     error.value = null
     let appliedProfileId: string | undefined
+    let preserveActiveState = false
     // Remember the request so a soft error can offer "switch to CDP and retry".
     lastPlayRequest.value = { quest, secondsNeeded, initialProgress, selectedExeName }
     try {
@@ -1492,7 +1504,13 @@ export const useQuestsStore = defineStore('quests', () => {
         // A quest must not keep running without its account-scoped history
         // segment: roll back the started work and fail the start so the UI does
         // not report success for a simulation that cannot be recorded.
-        await teardownQuestSimulation()
+        try {
+          await teardownQuestSimulation()
+        } catch (cleanupError) {
+          preserveActiveState = true
+          const detail = historyError instanceof Error ? historyError.message : String(historyError)
+          throw new Error(`Failed to start game simulation history: ${detail}; cleanup failed: ${cleanupError}`)
+        }
         const detail = historyError instanceof Error ? historyError.message : String(historyError)
         throw new Error(`Failed to start game simulation history: ${detail}`)
       }
@@ -1508,7 +1526,7 @@ export const useQuestsStore = defineStore('quests', () => {
           expectedClientId: simulationClientVersionId.value,
         }).catch(() => undefined)
       }
-      if (activeQuestId.value === quest.id) {
+      if (activeQuestId.value === quest.id && !preserveActiveState) {
         activeQuestId.value = null
         activeQuestType.value = null
         activeQuestProgress.value = 0
@@ -1947,7 +1965,7 @@ export const useQuestsStore = defineStore('quests', () => {
       stopProgressSimulation()
 
       cleanupListeners()
-      if (failedQueuedQuest) {
+      if (failedQueuedQuest && questQueue.value[0]?.id === listenedQuestId) {
         questQueue.value.splice(0, 1)
         isQueueRunning.value = false
         queuePauseReason.value = 'quest_error'

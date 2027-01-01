@@ -604,21 +604,21 @@ async fn initialize_candidate_metadata(client: &DiscordApiClient) {
     );
     let identity = client.candidate_identity();
     let mut manager = identity.lock().unwrap_or_else(|error| error.into_inner());
-    match build {
-        Ok(build) => manager.set_from_remote_js(build),
-        Err(error) => log(
-            LogLevel::Warn,
-            LogCategory::Api,
-            "Could not refresh client build metadata; retaining fallback",
-            Some(&format!("{error:#}")),
-        ),
-    }
     match info {
         Ok(info) => manager.set_client_info(info.client_version(), info.native_build_number),
         Err(error) => log(
             LogLevel::Warn,
             LogCategory::Api,
             "Could not refresh client version metadata; retaining fallback",
+            Some(&format!("{error:#}")),
+        ),
+    }
+    match build {
+        Ok(build) => manager.set_from_remote_js(build),
+        Err(error) => log(
+            LogLevel::Warn,
+            LogCategory::Api,
+            "Could not refresh client build metadata; retaining fallback",
             Some(&format!("{error:#}")),
         ),
     }
@@ -3122,6 +3122,7 @@ async fn auto_fetch_super_properties(cdp_port: Option<u16>) -> serde_json::Value
         (manager.session_key.clone(), manager.get_mode())
     };
     let captured = super_properties::cdp::refresh(port).await;
+    let mut fallback_mode = initial_mode;
     {
         let mut manager = SUPER_PROPERTIES_MANAGER
             .lock()
@@ -3138,7 +3139,10 @@ async fn auto_fetch_super_properties(cdp_port: Option<u16>) -> serde_json::Value
                     return serde_json::json!({"success":true,"mode":"cdp","mode_display":debug_info.source,"build_number":debug_info.super_properties["client_build_number"]});
                 }
             }
-            Err(_) => manager.use_local(Some("cdp_unavailable".into())),
+            Err(_) => {
+                manager.use_local(Some("cdp_unavailable".into()));
+                fallback_mode = manager.get_mode();
+            }
         }
     }
     let needs_remote = {
@@ -3146,7 +3150,7 @@ async fn auto_fetch_super_properties(cdp_port: Option<u16>) -> serde_json::Value
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         manager.session_key == key
-            && manager.get_mode() == initial_mode
+            && manager.get_mode() == fallback_mode
             && manager.get_mode() != super_properties::SourceMode::Cdp
             && manager.get_mode() != super_properties::SourceMode::Simulation
     };
@@ -3156,7 +3160,7 @@ async fn auto_fetch_super_properties(cdp_port: Option<u16>) -> serde_json::Value
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             if manager.session_key == key
-                && manager.get_mode() == initial_mode
+                && manager.get_mode() == fallback_mode
                 && manager.get_mode() != super_properties::SourceMode::Simulation
                 && manager.get_mode() != super_properties::SourceMode::Cdp
             {
