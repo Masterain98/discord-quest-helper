@@ -145,7 +145,8 @@ const cdpLoginActionKey = computed(() => (
   usingVesktopCdp.value ? 'auth.cdp_login_action_vesktop' : 'auth.cdp_login_action'
 ))
 const selectedSimulationClientVersion = computed(() => (
-  questsStore.resolveSimulationClientFamily(selectedSimulationClientFamily.value)
+  questsStore.simulationClientVersions.find(version => version.id === questsStore.simulationClientVersionId)
+    ?? questsStore.resolveSimulationClientFamily(selectedSimulationClientFamily.value)
 ))
 const simulationClientFamilies = SIMULATION_CLIENT_FAMILIES
 const simulationClientFamilyButtons = ref<HTMLButtonElement[]>([])

@@ -8,6 +8,7 @@
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -104,13 +105,11 @@ pub fn set_simulation_client_version(
 }
 
 #[tauri::command]
-pub fn clear_simulation_client_version() {
+pub fn clear_simulation_client_version(expected_client_id: Option<String>) {
     let mut manager = crate::SUPER_PROPERTIES_MANAGER
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    if manager.get_mode() == crate::super_properties::SourceMode::Simulation {
-        manager.clear_simulation_client_info();
-    }
+    manager.clear_simulation_client_info_if(expected_client_id.as_deref());
 }
 
 fn probe_local_clients() -> SimulationClientProbe {
@@ -318,7 +317,10 @@ fn is_known_channel_root(name: &str) -> bool {
 
 fn installation_root(executable: &Path) -> Option<&Path> {
     for ancestor in executable.ancestors() {
-        let name = ancestor.file_name()?.to_string_lossy().to_ascii_lowercase();
+        let Some(name) = ancestor.file_name() else {
+            continue;
+        };
+        let name = name.to_string_lossy().to_ascii_lowercase();
         if name.starts_with("app-") || name.starts_with("phoenix-") {
             return ancestor.parent();
         }
@@ -411,7 +413,7 @@ fn profile_from_executable(executable: &Path) -> Option<(SimulationClientVersion
             browser_version,
         }
     };
-    profile.id = format!("local-{family}-{version}");
+    profile.id = local_profile_id(&family, &version, &profile, executable);
     profile.label = format!(
         "{} {version}",
         if family == "phoenix" {
@@ -438,12 +440,43 @@ fn profile_from_executable(executable: &Path) -> Option<(SimulationClientVersion
     Some((profile, executable.to_path_buf()))
 }
 
+fn local_profile_id(
+    family: &str,
+    version: &str,
+    profile: &SimulationClientVersion,
+    executable: &Path,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(executable.to_string_lossy().as_bytes());
+    hasher.update([0]);
+    hasher.update(profile.client_build_number.to_le_bytes());
+    hasher.update(profile.native_build_number.to_le_bytes());
+    hasher.update(profile.browser_version.as_bytes());
+    if let Some(chrome) = &profile.chrome_version {
+        hasher.update(chrome.as_bytes());
+    }
+    if let Some(electron) = &profile.electron_version {
+        hasher.update(electron.as_bytes());
+    }
+    let digest = format!("{:x}", hasher.finalize());
+    format!("local-{family}-{version}-{}", &digest[..12])
+}
+
 fn family_and_version(executable: &Path) -> Option<(&'static str, Option<String>)> {
     let executable_name = executable
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     if is_phoenix_executable_name(executable_name) {
+        for ancestor in executable.ancestors() {
+            let Some(name) = ancestor.file_name() else {
+                continue;
+            };
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            if name.starts_with("phoenix-") {
+                return Some(("phoenix", parse_version_suffix(&name, "phoenix-")));
+            }
+        }
         return Some(("phoenix", None));
     }
     for ancestor in executable.ancestors() {
@@ -600,6 +633,48 @@ mod tests {
     fn phoenix_executable_name_has_priority_without_a_version_ancestor() {
         let path = Path::new("fixture").join("bin").join("discord-phoenix");
         assert_eq!(family_and_version(&path), Some(("phoenix", None)));
+    }
+
+    #[test]
+    fn phoenix_executable_name_keeps_its_version_ancestor() {
+        let path = Path::new("fixture")
+            .join("phoenix-2.0.102170")
+            .join("discord-phoenix");
+        assert_eq!(
+            family_and_version(&path),
+            Some(("phoenix", Some("2.0.102170".into())))
+        );
+    }
+
+    #[test]
+    fn local_profiles_with_distinct_metadata_get_distinct_ids() {
+        let first_root = tempfile::tempdir().unwrap();
+        let second_root = tempfile::tempdir().unwrap();
+        let first = first_root.path().join("Discord");
+        let second = second_root.path().join("Discord");
+        for (path, build) in [(&first, 100u64), (&second, 200u64)] {
+            fs::write(path, []).unwrap();
+            fs::write(
+                path.parent().unwrap().join("build_info.json"),
+                serde_json::json!({
+                    "family": "phoenix",
+                    "version": "9.9.9",
+                    "client_build_number": build,
+                    "native_build_number": build,
+                    "browser_version": "99.0.0"
+                })
+                .to_string(),
+            )
+            .unwrap();
+        }
+
+        let first_profile = profile_from_executable(&first).unwrap().0;
+        let second_profile = profile_from_executable(&second).unwrap().0;
+        assert_ne!(first_profile.id, second_profile.id);
+        assert_ne!(
+            first_profile.client_build_number,
+            second_profile.client_build_number
+        );
     }
 
     #[test]

@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   stopGameSimulationUsage: vi.fn(),
   getPlatformCapabilities: vi.fn(),
   startVideoQuest: vi.fn(),
+  startGameHeartbeatQuest: vi.fn(),
+  startGameSimulationUsage: vi.fn(),
   stopQuest: vi.fn(),
   getQuestsFull: vi.fn(),
   forceVideoProgress: vi.fn(),
@@ -20,6 +22,8 @@ vi.mock('@/api/notifications', () => ({ dispatchNotification: mocks.dispatchNoti
 vi.mock('@/api/tauri', () => ({
   getPlatformCapabilities: mocks.getPlatformCapabilities,
   startVideoQuest: mocks.startVideoQuest,
+  startGameHeartbeatQuest: mocks.startGameHeartbeatQuest,
+  startGameSimulationUsage: mocks.startGameSimulationUsage,
   stopQuest: mocks.stopQuest,
   forceVideoProgress: mocks.forceVideoProgress,
   onQuestProgress: vi.fn().mockResolvedValue(() => undefined),
@@ -71,6 +75,8 @@ describe('queued quest completion', () => {
     })
     mocks.getQuestsFull.mockImplementation(async () => ({ quests: [quest('first'), quest('second'), quest('third')], excluded_quests: [] }))
     mocks.startVideoQuest.mockResolvedValue(undefined)
+    mocks.startGameHeartbeatQuest.mockResolvedValue(undefined)
+    mocks.startGameSimulationUsage.mockResolvedValue(undefined)
     mocks.stopQuest.mockResolvedValue(undefined)
     mocks.forceVideoProgress.mockResolvedValue(undefined)
     mocks.onQuestComplete.mockImplementation(async (callback: () => Promise<void>) => {
@@ -159,6 +165,32 @@ describe('queued quest completion', () => {
     expect(store.activeQuestId).toBeNull()
     expect(store.activeQuestType).toBeNull()
     expect(store.error).toBe('native quest failure')
+  })
+
+  it('claims duplicate error events before asynchronous cleanup', async () => {
+    const store = await queuedStore()
+
+    await Promise.all([fail('native quest failure'), fail('native quest failure')])
+
+    expect(store.questQueue.map(item => item.id)).toEqual(['second'])
+    expect(store.queuePauseReason).toBe('quest_error')
+  })
+
+  it('registers the heartbeat error listener before the worker starts', async () => {
+    const store = useQuestsStore()
+    const game = quest('heartbeat-game', 'PLAY_GAME')
+    game.config.application = { id: 'app-1', name: 'Game', link: '' }
+    store.quests = [game]
+    store.gameQuestMode = 'heartbeat'
+    mocks.startGameHeartbeatQuest.mockImplementation(async () => {
+      await fail('heartbeat failure')
+      throw new Error('heartbeat failure')
+    })
+
+    await expect(store.startPlay(game, 60, 0)).rejects.toThrow('heartbeat failure')
+
+    expect(store.activeQuestId).toBeNull()
+    expect(store.error).toBe('heartbeat failure')
   })
 
   it('sends start only after native startup succeeds and never on failure', async () => {

@@ -444,8 +444,8 @@ export async function setSimulationClientVersion(versionId: string): Promise<Sim
   return await invoke('set_simulation_client_version', { versionId })
 }
 
-export async function clearSimulationClientVersion(): Promise<void> {
-  return await invoke('clear_simulation_client_version')
+export async function clearSimulationClientVersion(expectedClientId?: string): Promise<void> {
+  return await invoke('clear_simulation_client_version', { expectedClientId })
 }
 
 export async function stopSimulatedGame(execName: string): Promise<void> {

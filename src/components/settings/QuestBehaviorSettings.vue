@@ -131,7 +131,7 @@ onMounted(() => {
     simulationDirectoryError.value = t('settings.simulation_directory_resolve_error')
   })
   if (questsStore.gameQuestMode === 'simulate' || questsStore.gameQuestMode === 'phoenix') {
-    void questsStore.refreshSimulationClientProbe(activeSimulationClientFamily.value)
+    void questsStore.refreshSimulationClientProbe()
   }
 })
 </script>

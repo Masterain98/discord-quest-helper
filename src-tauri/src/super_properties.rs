@@ -467,6 +467,19 @@ pub struct XSuperPropertiesManager {
     credential: Option<String>,
     metadata_sources: Map<String, Value>,
     simulation_family: Option<String>,
+    simulation_client_id: Option<String>,
+    simulation_restore: Option<SimulationRestore>,
+}
+
+#[derive(Clone)]
+struct SimulationRestore {
+    local_base: Value,
+    properties: Value,
+    encoded: String,
+    source_mode: SourceMode,
+    local_mode: SourceMode,
+    field_sources: Map<String, Value>,
+    metadata_sources: Map<String, Value>,
 }
 
 impl XSuperPropertiesManager {
@@ -494,6 +507,8 @@ impl XSuperPropertiesManager {
             degradation_reason: None,
             metadata_sources: Map::new(),
             simulation_family: None,
+            simulation_client_id: None,
+            simulation_restore: None,
         };
         manager.use_local(None);
         manager
@@ -568,10 +583,35 @@ impl XSuperPropertiesManager {
         // starts another Phoenix simulation.
         self.local_mode = SourceMode::Default;
         self.simulation_family = None;
+        self.simulation_client_id = None;
+        self.simulation_restore = None;
+        let launch = self.local_base["client_launch_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let signature = self.local_base["launch_signature"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let defaults = local_properties(&launch, &signature);
         if let Some(fields) = self.local_base.as_object_mut() {
-            fields.shift_remove("os_version_is_release");
-            fields.shift_remove("os_build_revision");
+            for key in [
+                "client_version",
+                "client_build_number",
+                "native_build_number",
+                "browser_version",
+                "browser_user_agent",
+                "os_version_is_release",
+                "os_build_revision",
+            ] {
+                if let Some(value) = defaults.get(key) {
+                    fields.insert(key.to_string(), value.clone());
+                } else {
+                    fields.shift_remove(key);
+                }
+            }
         }
+        self.metadata_sources.clear();
         self.local_base["client_version"] = version.clone().into();
         self.local_base["browser_user_agent"] =
             desktop_user_agent(&version, &self.local_base).into();
@@ -595,6 +635,17 @@ impl XSuperPropertiesManager {
     /// client untouched for both Phoenix and legacy Electron-compatible
     /// profiles.
     pub fn set_simulation_client_info(&mut self, metadata: &SimulationClientMetadata) {
+        if self.simulation_family.is_none() {
+            self.simulation_restore = Some(SimulationRestore {
+                local_base: self.local_base.clone(),
+                properties: self.properties.clone(),
+                encoded: self.encoded.clone(),
+                source_mode: self.source_mode,
+                local_mode: self.local_mode,
+                field_sources: self.field_sources.clone(),
+                metadata_sources: self.metadata_sources.clone(),
+            });
+        }
         if metadata.family == "phoenix" {
             if self.simulation_family.as_deref() != Some("phoenix") {
                 self.local_base["launch_signature"] = generate_phoenix_launch_signature().into();
@@ -603,6 +654,7 @@ impl XSuperPropertiesManager {
             self.local_base["launch_signature"] = generate_clean_launch_signature().into();
         }
         self.simulation_family = Some(metadata.family.clone());
+        self.simulation_client_id = Some(metadata.id.clone());
         self.local_base["client_version"] = metadata.client_version.clone().into();
         self.local_base["client_build_number"] = metadata.client_build_number.into();
         self.local_base["native_build_number"] = metadata.native_build_number.into();
@@ -637,6 +689,18 @@ impl XSuperPropertiesManager {
 
     /// Remove a simulation profile and restore the built-in Electron fallback.
     pub fn clear_simulation_client_info(&mut self) {
+        if let Some(restore) = self.simulation_restore.take() {
+            self.local_base = restore.local_base;
+            self.properties = restore.properties;
+            self.encoded = restore.encoded;
+            self.source_mode = restore.source_mode;
+            self.local_mode = restore.local_mode;
+            self.field_sources = restore.field_sources;
+            self.metadata_sources = restore.metadata_sources;
+            self.simulation_family = None;
+            self.simulation_client_id = None;
+            return;
+        }
         let launch = self.local_base["client_launch_id"]
             .as_str()
             .unwrap_or_default()
@@ -665,9 +729,23 @@ impl XSuperPropertiesManager {
         }
         self.metadata_sources.clear();
         self.simulation_family = None;
+        self.simulation_client_id = None;
         self.local_mode = SourceMode::Default;
         self.source_mode = SourceMode::Default;
         self.use_local(None);
+    }
+
+    pub fn clear_simulation_client_info_if(&mut self, expected_client_id: Option<&str>) -> bool {
+        if self.source_mode != SourceMode::Simulation {
+            return false;
+        }
+        if expected_client_id.is_some()
+            && self.simulation_client_id.as_deref() != expected_client_id
+        {
+            return false;
+        }
+        self.clear_simulation_client_info();
+        true
     }
 
     /// Accept a verified captured header. Encoding is retained if nothing changes.
@@ -1770,6 +1848,60 @@ mod tests {
             manager.get_super_properties().client_version.as_deref(),
             captured.decoded["client_version"].as_str()
         );
+    }
+
+    #[test]
+    fn clearing_simulation_restores_captured_cdp_metadata() {
+        let mut manager = XSuperPropertiesManager::new();
+        let captured = snapshot("account-a", "renderer-cdp");
+        manager.account_id = Some("account-a".into());
+        manager.set_from_cdp(&captured.base64, &captured.decoded);
+        let captured_properties = manager.properties.clone();
+        let profile = SimulationClientMetadata {
+            id: "phoenix-2.0.102170".into(),
+            family: "phoenix".into(),
+            label: "Phoenix 2.0.102170".into(),
+            client_version: "2.0.102170".into(),
+            client_build_number: 698224,
+            native_build_number: 102170,
+            chrome_version: None,
+            electron_version: None,
+            browser_version: PHOENIX_2_0_102170_BROWSER_VERSION.into(),
+        };
+
+        manager.set_simulation_client_info(&profile);
+        manager.clear_simulation_client_info();
+
+        assert_eq!(manager.get_mode(), SourceMode::Cdp);
+        assert_eq!(manager.properties, captured_properties);
+    }
+
+    #[test]
+    fn real_client_refresh_removes_simulation_browser_metadata() {
+        let mut manager = XSuperPropertiesManager::new();
+        let profile = SimulationClientMetadata {
+            id: "phoenix-2.0.102170".into(),
+            family: "phoenix".into(),
+            label: "Phoenix 2.0.102170".into(),
+            client_version: "2.0.102170".into(),
+            client_build_number: 698224,
+            native_build_number: 102170,
+            chrome_version: None,
+            electron_version: None,
+            browser_version: PHOENIX_2_0_102170_BROWSER_VERSION.into(),
+        };
+
+        manager.set_simulation_client_info(&profile);
+        manager.set_client_info("1.0.9274".into(), Some(101645));
+
+        assert_eq!(manager.get_mode(), SourceMode::Default);
+        assert_eq!(
+            manager.properties["browser_version"],
+            DEFAULT_ELECTRON_VERSION
+        );
+        assert!(!manager
+            .get_user_agent_string()
+            .contains("discord/2.0.102170"));
     }
 
     #[test]

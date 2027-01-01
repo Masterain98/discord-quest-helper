@@ -22,7 +22,8 @@ const manualToken = ref('')
 const showToken = ref(false)
 
 async function handleAutoDetect() {
-  await authStore.tryAutoDetect(undefined, undefined, questsStore.simulationClientVersionId)
+  const profileId = await resolveLoginProfileId()
+  await authStore.tryAutoDetect(undefined, undefined, profileId)
   if (authStore.detectedAccounts.length > 0) {
     emit('navigateToHome')
   }
@@ -30,9 +31,15 @@ async function handleAutoDetect() {
 
 async function handleManualLogin() {
   if (manualToken.value) {
-    await authStore.loginWithToken(manualToken.value, undefined, questsStore.simulationClientVersionId)
+    const profileId = await resolveLoginProfileId()
+    await authStore.loginWithToken(manualToken.value, undefined, profileId)
     manualToken.value = ''
   }
+}
+
+async function resolveLoginProfileId(): Promise<string | undefined> {
+  if (questsStore.gameQuestMode !== 'simulate' && questsStore.gameQuestMode !== 'phoenix') return undefined
+  return await questsStore.ensureSimulationClientProfile()
 }
 </script>
 
