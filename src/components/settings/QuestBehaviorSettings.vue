@@ -28,8 +28,15 @@ import {
 
 const { t } = useI18n()
 const questsStore = useQuestsStore()
+const activeSimulationClientFamily = computed(() => (
+  questsStore.gameQuestMode === 'phoenix' ? 'phoenix' : 'electron'
+))
+const simulationClientVersions = computed(() => (
+  questsStore.simulationClientVersions.filter(version => version.family === activeSimulationClientFamily.value)
+))
 const selectedSimulationClientVersion = computed(() =>
-  questsStore.simulationClientVersions.find(version => version.id === questsStore.simulationClientVersionId),
+  simulationClientVersions.value.find(version => version.id === questsStore.simulationClientVersionId)
+    ?? questsStore.resolveSimulationClientFamily(activeSimulationClientFamily.value),
 )
 const copied = ref(false)
 const simulationDirectoryError = ref<string | null>(null)
@@ -111,12 +118,20 @@ function commitCheckpointMax(event: FocusEvent) {
   questsStore.activityCheckpointMax = raw === '' ? Number.NaN : Number(raw)
 }
 
+function selectSimulationClientVersion(versionId: string) {
+  try {
+    questsStore.setSimulationClientVersionId(versionId)
+  } catch {
+    return
+  }
+}
+
 onMounted(() => {
   questsStore.initSimulationPath().catch(() => {
     simulationDirectoryError.value = t('settings.simulation_directory_resolve_error')
   })
   if (questsStore.gameQuestMode === 'simulate' || questsStore.gameQuestMode === 'phoenix') {
-    void questsStore.refreshSimulationClientProbe()
+    void questsStore.refreshSimulationClientProbe(activeSimulationClientFamily.value)
   }
 })
 </script>
@@ -289,9 +304,12 @@ onMounted(() => {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" class="max-h-[min(20rem,var(--radix-dropdown-menu-content-available-height))] w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto">
-            <DropdownMenuRadioGroup v-model="questsStore.simulationClientVersionId">
+            <DropdownMenuRadioGroup
+              :model-value="selectedSimulationClientVersion.id"
+              @update:model-value="selectSimulationClientVersion"
+            >
               <DropdownMenuRadioItem
-                v-for="version in questsStore.simulationClientVersions"
+                v-for="version in simulationClientVersions"
                 :key="version.id"
                 :value="version.id"
               >

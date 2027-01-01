@@ -143,6 +143,8 @@ export const useQuestsStore = defineStore('quests', () => {
   const simulationClientSource = ref<SimulationClientProbe['source']>('static')
   const simulationClientProbeError = ref<string | null>(null)
   const simulationClientProbePaths = ref<string[]>([])
+  let simulationClientProbeCompleted = false
+  let simulationClientSelectionRevision = 0
   const simulationClientVersions = computed<SimulationClientVersion[]>(() => {
     const localKeys = new Set(
       detectedSimulationClientVersions.value.map(version => `${version.family}:${version.clientVersion}`),
@@ -163,6 +165,17 @@ export const useQuestsStore = defineStore('quests', () => {
 
   function simulationClientVersionByCurrentId(versionId: string): SimulationClientVersion | undefined {
     return simulationClientVersions.value.find(version => version.id === versionId)
+  }
+
+  function mergedSimulationClientVersionById(versionId: string): SimulationClientVersion | undefined {
+    const direct = simulationClientVersionByCurrentId(versionId)
+    if (direct) return direct
+    const builtIn = SIMULATION_CLIENT_VERSIONS.find(version => version.id === versionId)
+    return builtIn
+      ? simulationClientVersions.value.find(version => (
+        version.family === builtIn.family && version.clientVersion === builtIn.clientVersion
+      ))
+      : undefined
   }
 
   function resolveSimulationClientFamily(family: SimulationClientFamily): SimulationClientVersion {
@@ -190,21 +203,32 @@ export const useQuestsStore = defineStore('quests', () => {
   ))
 
   function setSimulationClientFamily(family: SimulationClientFamily): void {
+    simulationClientSelectionRevision++
     simulationClientFamily.value = family
-    simulationClientVersionId.value = resolveSimulationClientFamily(family).id
+    const selected = mergedSimulationClientVersionById(simulationClientVersionId.value)
+    if (selected?.family !== family) {
+      simulationClientVersionId.value = resolveSimulationClientFamily(family).id
+    } else if (selected.id !== simulationClientVersionId.value) {
+      // A built-in ID can be hidden by a detected local replacement. Keep the
+      // same family/version while switching to the visible merged ID.
+      simulationClientVersionId.value = selected.id
+    }
   }
 
   function selectSimulationClientFamily(family: SimulationClientFamily): SimulationClientVersion {
-    const selected = resolveSimulationClientFamily(family)
-    simulationClientVersionId.value = selected.id
-    return selected
+    setSimulationClientFamily(family)
+    return mergedSimulationClientVersionById(simulationClientVersionId.value)
+      ?? resolveSimulationClientFamily(family)
   }
 
   function setSimulationClientVersionId(versionId: string): void {
-    if (!simulationClientVersionByCurrentId(versionId)) {
+    const selected = simulationClientVersionByCurrentId(versionId)
+    if (!selected) {
       throw new Error(`Unknown simulation client version: ${versionId}`)
     }
+    simulationClientSelectionRevision++
     simulationClientVersionId.value = versionId
+    simulationClientFamily.value = selected.family
   }
 
   async function applySimulationClientVersion(): Promise<SimulationClientVersion> {
@@ -215,26 +239,42 @@ export const useQuestsStore = defineStore('quests', () => {
     return selected
   }
 
-  async function refreshSimulationClientProbe(): Promise<SimulationClientProbe> {
+  async function refreshSimulationClientProbe(preferFamily?: SimulationClientFamily): Promise<SimulationClientProbe> {
+    const selectedIdBeforeProbe = simulationClientVersionId.value
+    const selectionRevisionBeforeProbe = simulationClientSelectionRevision
+    const firstProbe = !simulationClientProbeCompleted
+    simulationClientProbeCompleted = true
     try {
       const probe = await getSimulationClientProbe()
       detectedSimulationClientVersions.value = probe.profiles
       simulationClientSource.value = probe.source
       simulationClientProbeError.value = probe.error
       simulationClientProbePaths.value = probe.paths
-      if (probe.primaryVersionId && !savedSimulationClientVersion) {
-        simulationClientVersionId.value = probe.primaryVersionId
-      } else if (
-        savedSimulationClientVersion?.startsWith('local-')
-        && !probe.profiles.some(profile => profile.id === savedSimulationClientVersion)
-      ) {
-        simulationClientVersionId.value = DEFAULT_SIMULATION_CLIENT_VERSION_ID
-      } else if (savedSimulationClientVersion) {
-        const saved = SIMULATION_CLIENT_VERSIONS.find(version => version.id === savedSimulationClientVersion)
-        const localReplacement = saved && probe.profiles.find(profile => (
-          profile.family === saved.family && profile.clientVersion === saved.clientVersion
-        ))
-        if (localReplacement) simulationClientVersionId.value = localReplacement.id
+      const selectionChangedDuringProbe = simulationClientVersionId.value !== selectedIdBeforeProbe
+        || simulationClientSelectionRevision !== selectionRevisionBeforeProbe
+      const selectedBeforeProbe = mergedSimulationClientVersionById(selectedIdBeforeProbe)
+      const primary = probe.primaryVersionId
+        ? mergedSimulationClientVersionById(probe.primaryVersionId)
+        : undefined
+      const preferred = preferFamily
+        ? probe.profiles.find(profile => profile.family === preferFamily)
+          ?? simulationClientVersions.value.find(profile => profile.family === preferFamily)
+        : undefined
+      let selected = selectedBeforeProbe
+      if (!selectionChangedDuringProbe && ((firstProbe && selectionRevisionBeforeProbe === 0 && !savedSimulationClientVersion) || preferFamily)) {
+        selected = preferred ?? primary ?? selected
+      }
+      if (!selected) {
+        selected = primary
+          ?? simulationClientVersions.value.find(version => (
+            version.family === 'electron' && version.clientVersion === '1.0.9274'
+          ))
+          ?? simulationClientVersions.value.find(version => version.family === 'electron')
+          ?? simulationClientVersions.value[0]
+      }
+      if (selected) {
+        simulationClientVersionId.value = selected.id
+        simulationClientFamily.value = selected.family
       }
       return probe
     } catch (cause) {
@@ -2457,6 +2497,7 @@ export const useQuestsStore = defineStore('quests', () => {
     postQuestKeepAlive,
     keepAliveEndsAt,
     activeQuestId,
+    completingQuestId,
     activeQuestType,
     activeQuestProgress,
     activeQuestTargetDuration,

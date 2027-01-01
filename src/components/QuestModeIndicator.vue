@@ -66,21 +66,23 @@ const modeState = computed(() => {
 })
 
 async function selectMode(mode: 'simulate' | 'phoenix' | 'cdp') {
+  if (questsStore.activeQuestId || questsStore.startingQuestId || questsStore.completingQuestId) return
   if (mode === 'cdp' && !questsStore.cdpAvailable) {
     open.value = false
     navigateToTab('settings', 'discord_integration')
     return
   }
-  questsStore.gameQuestMode = mode
+  const previousMode = questsStore.gameQuestMode
   const family = simulationClientFamilyForQuestMode(mode)
-  if (!family) return
-  questsStore.setSimulationClientFamily(family)
-  await questsStore.refreshSimulationClientProbe()
-  if (questsStore.gameQuestMode === mode) {
-    // Re-resolve after probing so a local Phoenix profile takes precedence over
-    // the built-in fallback when the mode is switched from the rail.
-    questsStore.setSimulationClientFamily(family)
+  if (!family) {
+    questsStore.gameQuestMode = mode
+    return
   }
+  const familyChanged = questsStore.simulationClientFamily !== family
+  if (previousMode === mode && !familyChanged) return
+  questsStore.gameQuestMode = mode
+  questsStore.setSimulationClientFamily(family)
+  await questsStore.refreshSimulationClientProbe(familyChanged ? family : undefined)
 }
 
 function selectSimulationClientVersion(versionId: string) {
@@ -89,8 +91,6 @@ function selectSimulationClientVersion(versionId: string) {
   } catch {
     return
   }
-  const selected = phoenixSimulationClientVersions.value.find(version => version.id === versionId)
-  if (selected) questsStore.setSimulationClientFamily(selected.family)
 }
 
 function focusSelectedMode(event: Event) {

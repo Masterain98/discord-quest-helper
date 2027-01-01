@@ -127,6 +127,15 @@ describe('auth login quest mode selection', () => {
     )
   })
 
+  it('does not pass a simulation profile through a CDP token login', async () => {
+    const authStore = useAuthStore()
+    mocks.questsStore.gameQuestMode = 'cdp'
+
+    await expect(authStore.loginWithToken('token-value', undefined, 'phoenix-2.0.102170')).resolves.toBe(true)
+
+    expect(mocks.setToken).toHaveBeenCalledWith('token-value', expect.any(Function), undefined)
+  })
+
   it('clears the backend identity after stopping work during logout', async () => {
     const auth = useAuthStore()
     await auth.loginWithToken('token-value')

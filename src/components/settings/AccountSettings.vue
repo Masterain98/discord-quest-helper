@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useAuthStore } from '@/stores/auth'
+import { useQuestsStore } from '@/stores/quests'
 import AdvancedDisclosure from './AdvancedDisclosure.vue'
 import SettingsSectionCard from './SettingsSectionCard.vue'
 import SettingsStatusPanel from './SettingsStatusPanel.vue'
@@ -12,6 +13,7 @@ import { settingToneClass } from './settingTones'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
+const questsStore = useQuestsStore()
 const emit = defineEmits<{
   navigateToHome: []
 }>()
@@ -20,7 +22,7 @@ const manualToken = ref('')
 const showToken = ref(false)
 
 async function handleAutoDetect() {
-  await authStore.tryAutoDetect()
+  await authStore.tryAutoDetect(undefined, undefined, questsStore.simulationClientVersionId)
   if (authStore.detectedAccounts.length > 0) {
     emit('navigateToHome')
   }
@@ -28,7 +30,7 @@ async function handleAutoDetect() {
 
 async function handleManualLogin() {
   if (manualToken.value) {
-    await authStore.loginWithToken(manualToken.value)
+    await authStore.loginWithToken(manualToken.value, undefined, questsStore.simulationClientVersionId)
     manualToken.value = ''
   }
 }

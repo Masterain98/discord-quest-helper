@@ -51,11 +51,15 @@ export const useAuthStore = defineStore('auth', () => {
     detectedAccounts.value = []
 
     try {
-      const accounts = await autoDetectToken(onProgress, simulationClientVersionId)
+      const questsStore = useQuestsStore()
+      const profileId = questsStore.gameQuestMode === 'simulate' || questsStore.gameQuestMode === 'phoenix'
+        ? simulationClientVersionId
+        : undefined
+      const accounts = await autoDetectToken(onProgress, profileId)
 
       if (accounts.length === 1) {
         // Only one account found, login automatically
-        return await loginWithToken(accounts[0].token, onProgress, simulationClientVersionId)
+        return await loginWithToken(accounts[0].token, onProgress, profileId)
       } else {
         // Multiple accounts, let UI handle selection
         if (commitMultipleAccounts) {
@@ -84,6 +88,9 @@ export const useAuthStore = defineStore('auth', () => {
     resetProgramRewardState()
     try {
       const questsStore = useQuestsStore()
+      const profileId = questsStore.gameQuestMode === 'simulate' || questsStore.gameQuestMode === 'phoenix'
+        ? simulationClientVersionId
+        : undefined
       await useGameIdleStore().stopForAccountChange()
       if (user.value) {
         await stopAllGameSimulations()
@@ -97,7 +104,7 @@ export const useAuthStore = defineStore('auth', () => {
         // after the backend command. Keep the visible operation running until
         // that existing step has settled.
         if (progress.phase !== 'complete') onProgress?.(progress)
-      }, simulationClientVersionId)
+      }, profileId)
       token.value = tokenValue
 
       // After successful login, wait for SuperProperties fetch to complete

@@ -78,6 +78,67 @@ describe('local simulation client probing', () => {
     expect(store.simulationClientVersions.some(version => version.id === 'phoenix-2.0.102170')).toBe(true)
   })
 
+  it('preserves an explicit version when the family is set again', () => {
+    const store = useQuestsStore()
+
+    store.setSimulationClientVersionId('phoenix-2.0.101652')
+    store.setSimulationClientFamily('phoenix')
+
+    expect(store.simulationClientVersionId).toBe('phoenix-2.0.101652')
+    expect(store.simulationClientFamily).toBe('phoenix')
+  })
+
+  it('preserves an explicit version when a later probe has a different primary', async () => {
+    const probe: SimulationClientProbe = {
+      profiles: [{
+        id: 'local-phoenix-2.0.102170',
+        family: 'phoenix',
+        label: 'Phoenix 2.0.102170',
+        clientVersion: '2.0.102170',
+        clientBuildNumber: 698224,
+        nativeBuildNumber: 102170,
+        browserVersion: '44.12.1',
+      }],
+      source: 'local',
+      primaryVersionId: 'local-phoenix-2.0.102170',
+      paths: [],
+      error: null,
+    }
+    mocks.getSimulationClientProbe.mockResolvedValue(probe)
+
+    const store = useQuestsStore()
+    store.setSimulationClientVersionId('phoenix-2.0.101652')
+    await store.refreshSimulationClientProbe()
+
+    expect(store.simulationClientVersionId).toBe('phoenix-2.0.101652')
+  })
+
+  it('reconciles a hidden built-in ID to the detected local replacement', async () => {
+    localStorage.setItem('questHelper_simulationClientVersion', 'electron-1.0.9274')
+    const probe: SimulationClientProbe = {
+      profiles: [{
+        id: 'local-electron-1.0.9274',
+        family: 'electron',
+        label: 'Discord Electron 1.0.9274',
+        clientVersion: '1.0.9274',
+        clientBuildNumber: 696846,
+        nativeBuildNumber: 101645,
+        browserVersion: '44.12.1',
+      }],
+      source: 'local',
+      primaryVersionId: 'local-electron-1.0.9274',
+      paths: [],
+      error: null,
+    }
+    mocks.getSimulationClientProbe.mockResolvedValue(probe)
+
+    const store = useQuestsStore()
+    await store.refreshSimulationClientProbe()
+
+    expect(store.simulationClientVersionId).toBe('local-electron-1.0.9274')
+    expect(store.simulationClientVersions.some(version => version.id === store.simulationClientVersionId)).toBe(true)
+  })
+
   it('syncs the selected Phoenix version before a Phoenix request', async () => {
     const probe: SimulationClientProbe = {
       profiles: [{
