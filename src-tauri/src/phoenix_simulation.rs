@@ -391,9 +391,7 @@ fn profile_from_executable(executable: &Path) -> Option<(SimulationClientVersion
         ) else {
             return None;
         };
-        if metadata_version.is_none() {
-            return None;
-        }
+        metadata_version.as_ref()?;
         SimulationClientVersion {
             id: format!("local-{family}-{version}"),
             family: family.clone(),
