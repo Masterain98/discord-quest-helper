@@ -23,6 +23,17 @@ static CLIENT_VERSIONS: Lazy<Vec<SimulationClientVersion>> = Lazy::new(|| {
 static DETECTED_VERSIONS: Lazy<Mutex<Vec<SimulationClientVersion>>> =
     Lazy::new(|| Mutex::new(Vec::new()));
 
+const SIMULATION_EXECUTABLE_NAMES: [&str; 8] = [
+    "Discord.exe",
+    "DiscordPTB.exe",
+    "DiscordCanary.exe",
+    "Discord",
+    "discord",
+    "discord-phoenix.exe",
+    "discord-phoenix",
+    "Phoenix.exe",
+];
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SimulationClientProbe {
@@ -106,6 +117,14 @@ fn probe_local_clients() -> SimulationClientProbe {
     let mut candidates = Vec::new();
     let mut seen_paths = HashSet::new();
 
+    // Keep the normal Electron discovery as one input, but do not make it the
+    // gate for Phoenix. A Phoenix-only channel can be absent from the shared
+    // launcher discovery because it has no app-* directory or uses a native
+    // executable name that the launcher does not recognize.
+    for root in known_discord_roots() {
+        collect_candidates_from_root(&root, 0, &mut candidates, &mut seen_paths);
+    }
+
     for installation in &installations {
         let Some(executable) =
             crate::discord_cdp_commands::installation_executable_path(installation)
@@ -117,32 +136,7 @@ fn probe_local_clients() -> SimulationClientProbe {
         let Some(root) = installation_root(executable) else {
             continue;
         };
-        let Ok(entries) = fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false)
-                || !(name.starts_with("app-") || name.starts_with("phoenix-"))
-            {
-                continue;
-            }
-            for executable_name in [
-                "Discord.exe",
-                "DiscordPTB.exe",
-                "DiscordCanary.exe",
-                "Discord",
-                "discord",
-                "discord-phoenix.exe",
-                "discord-phoenix",
-            ] {
-                let candidate = path.join(executable_name);
-                if candidate.is_file() {
-                    add_candidate(&candidate, &mut candidates, &mut seen_paths);
-                }
-            }
-        }
+        collect_candidates_from_root(root, 0, &mut candidates, &mut seen_paths);
     }
 
     let mut profiles = Vec::new();
@@ -189,6 +183,137 @@ fn add_candidate(path: &Path, candidates: &mut Vec<PathBuf>, seen_paths: &mut Ha
     }
 }
 
+fn known_discord_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    let mut add = |path: PathBuf| {
+        if !roots.iter().any(|existing| existing == &path) {
+            roots.push(path);
+        }
+    };
+
+    #[cfg(windows)]
+    {
+        for variable in ["LOCALAPPDATA", "APPDATA"] {
+            if let Some(base) = std::env::var_os(variable) {
+                for channel in ["Discord", "DiscordPTB", "DiscordCanary"] {
+                    add(PathBuf::from(&base).join(channel));
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        for base in [
+            Some(PathBuf::from("/Applications")),
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications")),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for bundle in ["Discord.app", "Discord PTB.app", "Discord Canary.app"] {
+                add(base.join(bundle));
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        for root in ["/usr/bin", "/usr/local/bin", "/opt", "/usr/share"] {
+            add(PathBuf::from(root));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            for relative in [
+                ".local/bin",
+                ".local/opt",
+                ".local/share",
+                ".config/discord",
+                ".config/Discord",
+            ] {
+                add(home.join(relative));
+            }
+        }
+        if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
+            add(PathBuf::from(config).join("discord"));
+            add(PathBuf::from(config).join("Discord"));
+        }
+        if let Some(path) = std::env::var_os("PATH") {
+            for directory in std::env::split_paths(&path) {
+                add(directory);
+            }
+        }
+    }
+
+    roots
+}
+
+fn collect_candidates_from_root(
+    root: &Path,
+    depth: usize,
+    candidates: &mut Vec<PathBuf>,
+    seen_paths: &mut HashSet<String>,
+) {
+    if root.is_file() {
+        add_candidate(root, candidates, seen_paths);
+        return;
+    }
+    if !root.is_dir() {
+        return;
+    }
+
+    if root
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
+    {
+        let macos_root = root.join("Contents").join("MacOS");
+        collect_candidates_from_root(&macos_root, depth + 1, candidates, seen_paths);
+    }
+
+    for executable_name in SIMULATION_EXECUTABLE_NAMES {
+        let candidate = root.join(executable_name);
+        if candidate.is_file() {
+            add_candidate(&candidate, candidates, seen_paths);
+        }
+    }
+
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("app-") || name.starts_with("phoenix-") {
+            for executable_name in SIMULATION_EXECUTABLE_NAMES {
+                let candidate = path.join(executable_name);
+                if candidate.is_file() {
+                    add_candidate(&candidate, candidates, seen_paths);
+                }
+            }
+        } else if depth < 2 && is_known_channel_root(&name) {
+            collect_candidates_from_root(&path, depth + 1, candidates, seen_paths);
+        }
+    }
+}
+
+fn is_known_channel_root(name: &str) -> bool {
+    matches!(
+        name,
+        "discord"
+            | "discordptb"
+            | "discordcanary"
+            | "discord.app"
+            | "discord ptb.app"
+            | "discord canary.app"
+    )
+}
+
 fn installation_root(executable: &Path) -> Option<&Path> {
     for ancestor in executable.ancestors() {
         let name = ancestor.file_name()?.to_string_lossy().to_ascii_lowercase();
@@ -202,6 +327,7 @@ fn installation_root(executable: &Path) -> Option<&Path> {
 #[derive(Default)]
 struct LocalFields {
     version: Option<String>,
+    family: Option<String>,
     client_build_number: Option<u64>,
     native_build_number: Option<u64>,
     chrome_version: Option<String>,
@@ -210,15 +336,18 @@ struct LocalFields {
 }
 
 fn profile_from_executable(executable: &Path) -> Option<(SimulationClientVersion, PathBuf)> {
-    let (family, path_version) = family_and_version(executable)?;
-    let mut fields = LocalFields {
-        version: path_version,
-        ..Default::default()
-    };
+    let (path_family, path_version) = family_and_version(executable)?;
+    let mut fields = LocalFields::default();
     let root =
         installation_root(executable).unwrap_or_else(|| executable.parent().unwrap_or(executable));
     let version_dir = executable.parent().unwrap_or(root);
-    for base in [version_dir, root] {
+    let mut metadata_bases = vec![version_dir.to_path_buf(), root.to_path_buf()];
+    for ancestor in executable.ancestors().skip(1).take(3) {
+        if !metadata_bases.iter().any(|base| base == ancestor) {
+            metadata_bases.push(ancestor.to_path_buf());
+        }
+    }
+    for base in metadata_bases {
         for relative in [
             "resources/build_info.json",
             "resources/build-info.json",
@@ -233,23 +362,39 @@ fn profile_from_executable(executable: &Path) -> Option<(SimulationClientVersion
             }
         }
     }
-    let version = fields.version?;
+
+    let metadata_version = fields.version.clone();
+    let version = metadata_version.clone().or(path_version.clone());
+    let mut family = path_family.to_string();
+    if path_family == "electron"
+        && path_version.is_none()
+        && fields.family.as_deref() == Some("phoenix")
+    {
+        family = "phoenix".into();
+    }
+    let version = version?;
     let static_profile = all_versions()
         .iter()
         .find(|profile| profile.family == family && profile.client_version == version);
-    let mut profile = static_profile.cloned().unwrap_or_else(|| {
-        let native = fields
-            .native_build_number
-            .or_else(|| {
-                version
-                    .rsplit('.')
-                    .next()
-                    .and_then(|part| part.parse().ok())
-            })
-            .unwrap_or(crate::super_properties::DEFAULT_NATIVE_BUILD_NUMBER);
+    let mut profile = if let Some(static_profile) = static_profile {
+        static_profile.clone()
+    } else {
+        // Unknown versions are only trusted when the local metadata supplies a
+        // complete identity. Never combine a path-only version with another
+        // client's default build or browser values.
+        let (Some(client_build_number), Some(native_build_number), Some(browser_version)) = (
+            fields.client_build_number,
+            fields.native_build_number,
+            fields.browser_version.clone(),
+        ) else {
+            return None;
+        };
+        if metadata_version.is_none() {
+            return None;
+        }
         SimulationClientVersion {
             id: format!("local-{family}-{version}"),
-            family: family.to_string(),
+            family: family.clone(),
             label: format!(
                 "{} {version}",
                 if family == "phoenix" {
@@ -259,23 +404,13 @@ fn profile_from_executable(executable: &Path) -> Option<(SimulationClientVersion
                 }
             ),
             client_version: version.clone(),
-            client_build_number: fields
-                .client_build_number
-                .unwrap_or(crate::super_properties::DEFAULT_CLIENT_BUILD_NUMBER),
-            native_build_number: native,
-            chrome_version: (family == "electron")
-                .then(|| crate::super_properties::DEFAULT_CHROME_VERSION.to_string()),
-            electron_version: (family == "electron")
-                .then(|| crate::super_properties::DEFAULT_ELECTRON_VERSION.to_string()),
-            browser_version: fields.browser_version.clone().unwrap_or_else(|| {
-                if family == "phoenix" {
-                    version.clone()
-                } else {
-                    crate::super_properties::DEFAULT_ELECTRON_VERSION.to_string()
-                }
-            }),
+            client_build_number,
+            native_build_number,
+            chrome_version: fields.chrome_version.clone(),
+            electron_version: fields.electron_version.clone(),
+            browser_version,
         }
-    });
+    };
     profile.id = format!("local-{family}-{version}");
     profile.label = format!(
         "{} {version}",
@@ -304,21 +439,33 @@ fn profile_from_executable(executable: &Path) -> Option<(SimulationClientVersion
 }
 
 fn family_and_version(executable: &Path) -> Option<(&'static str, Option<String>)> {
-    let mut family = "electron";
-    let mut version = None;
+    let executable_name = executable
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if is_phoenix_executable_name(executable_name) {
+        return Some(("phoenix", None));
+    }
     for ancestor in executable.ancestors() {
-        let name = ancestor.file_name()?.to_string_lossy().to_ascii_lowercase();
+        let Some(name) = ancestor.file_name() else {
+            continue;
+        };
+        let name = name.to_string_lossy().to_ascii_lowercase();
         if name.starts_with("phoenix-") {
-            family = "phoenix";
-            version = parse_version_suffix(&name, "phoenix-");
-            break;
+            return Some(("phoenix", parse_version_suffix(&name, "phoenix-")));
         }
         if name.starts_with("app-") {
-            version = parse_version_suffix(&name, "app-");
-            break;
+            return Some(("electron", parse_version_suffix(&name, "app-")));
         }
     }
-    version.map(|version| (family, Some(version)))
+    Some(("electron", None))
+}
+
+fn is_phoenix_executable_name(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "discord-phoenix" | "discord-phoenix.exe" | "phoenix" | "phoenix.exe"
+    )
 }
 
 fn parse_version_suffix(value: &str, prefix: &str) -> Option<String> {
@@ -349,6 +496,11 @@ fn merge_local_fields(fields: &mut LocalFields, value: &Value) {
         .clone()
         .or_else(|| string_field(value, &["version", "client_version", "clientVersion"]))
         .or_else(|| host_version_field(value));
+    fields.family = fields.family.clone().or_else(|| {
+        string_field(value, &["family", "client_family", "clientFamily"])
+            .map(|family| family.to_ascii_lowercase())
+            .filter(|family| matches!(family.as_str(), "electron" | "phoenix"))
+    });
     fields.client_build_number = fields.client_build_number.or_else(|| {
         number_field(
             value,
@@ -442,6 +594,69 @@ mod tests {
             .join("Discord.exe");
         let phoenix = family_and_version(&phoenix_path).expect("Phoenix path");
         assert_eq!(phoenix, ("phoenix", Some("2.0.102170".into())));
+    }
+
+    #[test]
+    fn phoenix_executable_name_has_priority_without_a_version_ancestor() {
+        let path = Path::new("fixture").join("bin").join("discord-phoenix");
+        assert_eq!(family_and_version(&path), Some(("phoenix", None)));
+    }
+
+    #[test]
+    fn known_roots_scan_phoenix_only_version_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root
+            .path()
+            .join("phoenix-2.0.102170")
+            .join("discord-phoenix");
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, []).unwrap();
+
+        let mut candidates = Vec::new();
+        let mut seen = HashSet::new();
+        collect_candidates_from_root(root.path(), 0, &mut candidates, &mut seen);
+
+        assert_eq!(candidates, vec![executable]);
+    }
+
+    #[test]
+    fn metadata_supplies_version_for_native_paths_without_version_ancestors() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("Discord");
+        fs::write(&executable, []).unwrap();
+        fs::write(
+            root.path().join("build_info.json"),
+            serde_json::json!({
+                "family": "phoenix",
+                "version": "9.9.9",
+                "client_build_number": 999999,
+                "native_build_number": 999999,
+                "browser_version": "99.0.0"
+            })
+            .to_string(),
+        )
+        .unwrap();
+
+        let (profile, _) = profile_from_executable(&executable).expect("metadata profile");
+        assert_eq!(profile.family, "phoenix");
+        assert_eq!(profile.client_version, "9.9.9");
+        assert_eq!(profile.client_build_number, 999999);
+        assert_eq!(profile.browser_version, "99.0.0");
+    }
+
+    #[test]
+    fn unknown_versions_require_complete_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("phoenix-9.9.9").join("discord-phoenix");
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, []).unwrap();
+        fs::write(
+            executable.parent().unwrap().join("build_info.json"),
+            serde_json::json!({ "version": "9.9.9" }).to_string(),
+        )
+        .unwrap();
+
+        assert!(profile_from_executable(&executable).is_none());
     }
 
     #[test]
