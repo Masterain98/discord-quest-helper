@@ -315,13 +315,25 @@ export const useQuestsStore = defineStore('quests', () => {
     ) {
       await refreshSimulationClientProbe()
     }
+    const modeAtStart = gameQuestMode.value
+    if (modeAtStart !== 'simulate' && modeAtStart !== 'phoenix') {
+      throw new Error('Simulation profile synchronization is unavailable in the current quest mode')
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       const selected = await applySimulationClientVersion()
+      if (gameQuestMode.value !== modeAtStart) {
+        await rollbackSimulationClientProfile(selected.id)
+        throw new Error('Simulation quest mode changed while the profile was synchronizing')
+      }
       try {
         const applied = await invoke<SimulationClientVersion>('set_simulation_client_version', {
           versionId: selected.id,
         })
         appliedSimulationClientVersionId = applied.id
+        if (gameQuestMode.value !== modeAtStart) {
+          await rollbackSimulationClientProfile(applied.id)
+          throw new Error('Simulation quest mode changed while the profile was synchronizing')
+        }
         if (simulationClientVersionId.value === selected.id) return applied
       } catch (cause) {
         if (isTauri()) throw cause
@@ -348,6 +360,10 @@ export const useQuestsStore = defineStore('quests', () => {
     if (appliedSimulationClientVersionId === profileId) {
       appliedSimulationClientVersionId = undefined
     }
+  }
+
+  function recordAppliedSimulationClientProfile(profileId: string | undefined): void {
+    appliedSimulationClientVersionId = profileId
   }
 
   const activeQuestId = ref<string | null>(null)
@@ -1523,7 +1539,7 @@ export const useQuestsStore = defineStore('quests', () => {
       error.value = e instanceof Error ? e.message : String(e)
       if (gameQuestMode.value === 'simulate' && !activeQuestId.value) {
         await invoke('clear_simulation_client_version', {
-          expectedClientId: simulationClientVersionId.value,
+          expectedClientId: appliedProfileId,
         }).catch(() => undefined)
       }
       if (activeQuestId.value === quest.id && !preserveActiveState) {
@@ -1531,6 +1547,10 @@ export const useQuestsStore = defineStore('quests', () => {
         activeQuestType.value = null
         activeQuestProgress.value = 0
         activeQuestTargetDuration.value = 0
+        stopProgressSimulation()
+        cleanupListeners()
+      }
+      if (preserveActiveState) {
         stopProgressSimulation()
         cleanupListeners()
       }
@@ -1944,6 +1964,8 @@ export const useQuestsStore = defineStore('quests', () => {
       errorClaimedFor = listenedQuestId
       notifications.failed()
       console.log('Received quest-error event:', err)
+      updateStartEpoch++
+      queueStartRevision++
       const failedQueuedQuest = isQueueRunning.value && questQueue.value[0]?.id === listenedQuestId
       // An errored quest is not a completed one; drop any pending keep-alive.
       cancelKeepAlive()
@@ -2611,6 +2633,7 @@ export const useQuestsStore = defineStore('quests', () => {
     applySimulationClientVersion,
     syncSimulationClientVersion,
     ensureSimulationClientProfile,
+    recordAppliedSimulationClientProfile,
     activityCheckpointMin,
     activityCheckpointMax,
     postQuestKeepAliveEnabled,

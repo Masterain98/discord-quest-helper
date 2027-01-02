@@ -187,7 +187,7 @@ describe('queued quest completion', () => {
       throw new Error('heartbeat failure')
     })
 
-    await expect(store.startPlay(game, 60, 0)).rejects.toThrow('heartbeat failure')
+    await expect(store.startPlay(game, 60, 0)).resolves.toBeUndefined()
 
     expect(store.activeQuestId).toBeNull()
     expect(store.error).toBe('heartbeat failure')

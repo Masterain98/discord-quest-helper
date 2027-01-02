@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
     getDetectableGames: vi.fn(),
     fetchOrbsSummary: vi.fn(),
     stop: vi.fn(),
+    recordAppliedSimulationClientProfile: vi.fn(),
     resetForLogout: vi.fn(),
   },
   gameIdleStore: {

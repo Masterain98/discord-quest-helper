@@ -105,6 +105,7 @@ export const useAuthStore = defineStore('auth', () => {
         // that existing step has settled.
         if (progress.phase !== 'complete') onProgress?.(progress)
       }, profileId)
+      questsStore.recordAppliedSimulationClientProfile(profileId)
       token.value = tokenValue
 
       // After successful login, wait for SuperProperties fetch to complete
@@ -147,6 +148,7 @@ export const useAuthStore = defineStore('auth', () => {
         await questsStore.stop().catch(() => undefined)
       }
       user.value = await autoLoginViaCdp(questsStore.cdpPort, onProgress)
+      questsStore.recordAppliedSimulationClientProfile(undefined)
       // Intentionally leave `token` null: CDP auto-login never surfaces the raw
       // token. Authenticated backend commands use the client in AppState.
       token.value = null
