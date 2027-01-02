@@ -376,6 +376,10 @@
     "tooltip_simulate_1": "启动轻量级虚拟游戏进程",
     "tooltip_simulate_2": "视频任务支持倍速完成",
     "tooltip_simulate_3": "无需 Discord 调试端口",
+    "tooltip_phoenix_title": "Phoenix 模拟模式",
+    "tooltip_phoenix_1": "使用所选 Phoenix 客户端元数据发送本地 API 心跳",
+    "tooltip_phoenix_2": "不会连接或修改真实 Discord 客户端",
+    "tooltip_phoenix_3": "开始游戏任务前选择 Phoenix 版本",
     "tooltip_heartbeat_title": "心跳模式",
     "tooltip_heartbeat_1": "直接发送 API 心跳（不稳定）",
     "tooltip_heartbeat_2": "视频任务支持倍速完成",
@@ -403,7 +407,15 @@
     "keep_alive_enabled": "任务完成后保持游戏连接",
     "keep_alive_desc": "模拟游戏任务完成后，让游戏保持连接一段时间再关闭。队列会在此等待之后才继续。",
     "keep_alive_duration": "保持时长",
-    "keep_alive_simulate_only": "仅适用于进程模拟任务；CDP 任务完成后会立即结束存在状态。"
+    "keep_alive_simulate_only": "仅适用于进程模拟任务；CDP 任务完成后会立即结束存在状态。",
+    "simulation_discord_version": "模拟使用的 Discord 客户端版本",
+    "simulation_discord_version_desc": "选择本地游戏模拟使用的客户端元数据。Phoenix 配置仅用于本地请求，不会连接或修改真实 Discord。",
+    "simulation_discord_family_phoenix": "Phoenix 原生客户端",
+    "simulation_discord_family_electron": "Electron 客户端",
+    "simulation_discord_source_local": "来自本机 Discord 安装探测",
+    "simulation_discord_source_static": "静态模拟档案",
+    "simulation_discord_family": "Discord 客户端家族",
+    "simulation_discord_probe_error": "本机版本探测失败，已使用静态模拟档案。"
   },
   "version": {
     "restart_install_desc": "重启安装更新会停止正在运行的任务、游戏模拟和挂机。",

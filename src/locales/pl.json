@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "Tworzy lekki, fałszywy proces gry",
     "tooltip_simulate_2": "Zadania wideo obsługują mnożnik prędkości",
     "tooltip_simulate_3": "Nie jest wymagany port debugowania Discord.",
+    "tooltip_phoenix_title": "Symulacja Phoenix",
+    "tooltip_phoenix_1": "Używa metadanych wybranego klienta Phoenix z lokalnymi sygnałami API",
+    "tooltip_phoenix_2": "Nie łączy się z prawdziwym klientem Discord ani go nie modyfikuje",
+    "tooltip_phoenix_3": "Wybierz wersję Phoenix przed uruchomieniem zadania gry",
     "tooltip_heartbeat_title": "Tryb bicia serca",
     "tooltip_heartbeat_1": "Wysyła bezpośrednie impulsy API (niestabilne)",
     "tooltip_heartbeat_2": "Zadania wideo obsługują mnożnik prędkości",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "Pozostaw grę połączoną po ukończeniu",
     "keep_alive_desc": "Po ukończeniu symulowanego Questa gra pozostaje połączona jeszcze przez chwilę przed zamknięciem. Kolejka rusza dopiero po tym oczekiwaniu.",
     "keep_alive_duration": "Czas połączenia",
-    "keep_alive_simulate_only": "Dotyczy tylko Questów symulowanych procesowo; Questy CDP zrywają obecność od razu po ukończeniu."
+    "keep_alive_simulate_only": "Dotyczy tylko Questów symulowanych procesowo; Questy CDP zrywają obecność od razu po ukończeniu.",
+    "simulation_discord_version": "Wersja klienta Discord do symulacji",
+    "simulation_discord_version_desc": "Wybierz metadane klienta używane przez lokalną symulację gry. Profile Phoenix pozostają lokalne i nie łączą się z Discordem ani go nie modyfikują.",
+    "simulation_discord_family_phoenix": "Natywny klient Phoenix",
+    "simulation_discord_family_electron": "Klient Electron",
+    "simulation_discord_source_local": "Wykryto w lokalnej instalacji Discorda",
+    "simulation_discord_source_static": "Statyczne archiwum symulacji",
+    "simulation_discord_family": "Rodzina klienta Discord",
+    "simulation_discord_probe_error": "Nie udało się wykryć lokalnej wersji. Używane będzie statyczne archiwum symulacji."
   },
   "version": {
     "restart_install_desc": "Ponowne uruchomienie w celu instalacji aktualizacji zakończy aktywne zadania, symulacje gier i sesje bezczynności.",

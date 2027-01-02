@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "Génère un faux processus de jeu léger",
     "tooltip_simulate_2": "Les quêtes vidéo prennent en charge le multiplicateur de vitesse",
     "tooltip_simulate_3": "Aucun port de débogage Discord requis",
+    "tooltip_phoenix_title": "Simulation Phoenix",
+    "tooltip_phoenix_1": "Utilise les métadonnées du client Phoenix sélectionné avec des battements d’API locaux",
+    "tooltip_phoenix_2": "Ne se connecte pas à un client Discord réel et ne le modifie pas",
+    "tooltip_phoenix_3": "Choisissez une version Phoenix avant de lancer une quête de jeu",
     "tooltip_heartbeat_title": "Mode battement de coeur",
     "tooltip_heartbeat_1": "Envoie des battements de coeur directs API (instables)",
     "tooltip_heartbeat_2": "Les quêtes vidéo prennent en charge le multiplicateur de vitesse",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "Garder le jeu connecté après la fin",
     "keep_alive_desc": "Après la fin d'une Quest de jeu simulée, le jeu reste connecté encore un moment avant d'être fermé. La file n'avance qu'après cette attente.",
     "keep_alive_duration": "Durée de connexion",
-    "keep_alive_simulate_only": "S'applique uniquement aux Quests simulées par processus ; les Quests CDP coupent leur présence dès qu'elles se terminent."
+    "keep_alive_simulate_only": "S'applique uniquement aux Quests simulées par processus ; les Quests CDP coupent leur présence dès qu'elles se terminent.",
+    "simulation_discord_version": "Version du client Discord pour la simulation",
+    "simulation_discord_version_desc": "Choisissez les métadonnées du client utilisées par la simulation locale du jeu. Les profils Phoenix restent locaux et ne se connectent pas à Discord ni ne le modifient.",
+    "simulation_discord_family_phoenix": "Client natif Phoenix",
+    "simulation_discord_family_electron": "Client Electron",
+    "simulation_discord_source_local": "Détecté depuis une installation Discord locale",
+    "simulation_discord_source_static": "Archive de simulation statique",
+    "simulation_discord_family": "Famille du client Discord",
+    "simulation_discord_probe_error": "Échec de la détection de la version locale. L’archive de simulation statique est utilisée."
   },
   "version": {
     "restart_install_desc": "Le redémarrage pour installer la mise à jour arrête les quêtes, simulations de jeu et sessions d’inactivité en cours.",

@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "Inicia un proceso de juego simulado ligero",
     "tooltip_simulate_2": "Las misiones de vídeo soportan multiplicador de velocidad",
     "tooltip_simulate_3": "No requiere puerto de depuración de Discord",
+    "tooltip_phoenix_title": "Simulación de Phoenix",
+    "tooltip_phoenix_1": "Usa los metadatos del cliente Phoenix seleccionado con pulsos de API locales",
+    "tooltip_phoenix_2": "No se conecta ni modifica un cliente Discord real",
+    "tooltip_phoenix_3": "Elige una versión de Phoenix antes de iniciar una misión de juego",
     "tooltip_heartbeat_title": "Modo heartbeat",
     "tooltip_heartbeat_1": "Envía heartbeats de API directamente (inestable)",
     "tooltip_heartbeat_2": "Las misiones de vídeo soportan multiplicador de velocidad",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "Mantener el juego conectado tras completar",
     "keep_alive_desc": "Tras completar una misión de juego simulado, el juego permanece conectado un rato antes de cerrarse. La cola avanza solo después de esta espera.",
     "keep_alive_duration": "Tiempo conectado",
-    "keep_alive_simulate_only": "Se aplica solo a misiones con juego simulado; las misiones CDP cortan su presencia en cuanto se completan."
+    "keep_alive_simulate_only": "Se aplica solo a misiones con juego simulado; las misiones CDP cortan su presencia en cuanto se completan.",
+    "simulation_discord_version": "Versión del cliente Discord para la simulación",
+    "simulation_discord_version_desc": "Elige los metadatos del cliente para la simulación local del juego. Los perfiles Phoenix permanecen locales y no se conectan ni modifican Discord.",
+    "simulation_discord_family_phoenix": "Cliente nativo Phoenix",
+    "simulation_discord_family_electron": "Cliente Electron",
+    "simulation_discord_source_local": "Detectado en una instalación local de Discord",
+    "simulation_discord_source_static": "Archivo de simulación estático",
+    "simulation_discord_family": "Familia del cliente Discord",
+    "simulation_discord_probe_error": "No se pudo detectar la versión local. Se usará el archivo de simulación estático."
   },
   "version": {
     "restart_install_desc": "Al reiniciar para instalar la actualización se detendrán las misiones, las simulaciones y las sesiones de inactividad en curso.",

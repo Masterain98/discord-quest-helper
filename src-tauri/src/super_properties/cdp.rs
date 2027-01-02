@@ -190,7 +190,10 @@ where
             return None;
         }
         (
-            guard.cdp_port.filter(|_| guard.account_id.is_some()),
+            guard
+                .cdp_port
+                .filter(|_| guard.account_id.is_some())
+                .filter(|_| guard.get_mode() != super::SourceMode::Simulation),
             guard.session_key.clone(),
         )
     };

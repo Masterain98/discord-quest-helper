@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
     getDetectableGames: vi.fn(),
     fetchOrbsSummary: vi.fn(),
     stop: vi.fn(),
+    recordAppliedSimulationClientProfile: vi.fn(),
     resetForLogout: vi.fn(),
   },
   gameIdleStore: {
@@ -111,6 +112,29 @@ describe('auth login quest mode selection', () => {
     await expect(authStore.loginWithToken('token-value')).resolves.toBe(true)
 
     expect(mocks.questsStore.gameQuestMode).toBe('simulate')
+  })
+
+  it('passes the selected simulation client profile through token extraction and login', async () => {
+    mocks.autoDetectToken.mockResolvedValue([{ token: 'detected-token', user }])
+    const authStore = useAuthStore()
+
+    await expect(authStore.tryAutoDetect(undefined, undefined, 'phoenix-2.0.102170')).resolves.toBe(true)
+
+    expect(mocks.autoDetectToken).toHaveBeenCalledWith(undefined, 'phoenix-2.0.102170')
+    expect(mocks.setToken).toHaveBeenCalledWith(
+      'detected-token',
+      expect.any(Function),
+      'phoenix-2.0.102170',
+    )
+  })
+
+  it('does not pass a simulation profile through a CDP token login', async () => {
+    const authStore = useAuthStore()
+    mocks.questsStore.gameQuestMode = 'cdp'
+
+    await expect(authStore.loginWithToken('token-value', undefined, 'phoenix-2.0.102170')).resolves.toBe(true)
+
+    expect(mocks.setToken).toHaveBeenCalledWith('token-value', expect.any(Function), undefined)
   })
 
   it('clears the backend identity after stopping work during logout', async () => {
