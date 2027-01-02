@@ -737,6 +737,11 @@ async fn auto_login_via_cdp(
     //    /users/@me. An invalid capture is rejected here.
     let client = DiscordApiClient::new(session.authorization.to_string())
         .map_err(|e| format!("Failed to create API client: {:#}", e))?;
+    client
+        .candidate_identity()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .prepare_cdp_login();
     if let Some(encoded) = &session.super_properties {
         if let Ok(bytes) = BASE64.decode(encoded) {
             if let Ok(properties) = serde_json::from_slice::<serde_json::Value>(&bytes) {

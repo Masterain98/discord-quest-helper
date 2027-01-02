@@ -748,6 +748,19 @@ impl XSuperPropertiesManager {
         true
     }
 
+    pub fn prepare_cdp_login(&mut self) {
+        if self.source_mode == SourceMode::Simulation {
+            self.clear_simulation_client_info();
+        }
+        self.simulation_family = None;
+        self.simulation_client_id = None;
+        self.simulation_restore = None;
+        self.local_mode = SourceMode::Default;
+        self.source_mode = SourceMode::Default;
+        self.metadata_sources.clear();
+        self.use_local(None);
+    }
+
     /// Accept a verified captured header. Encoding is retained if nothing changes.
     pub fn set_from_cdp(&mut self, base64_value: &str, decoded: &Value) {
         self.apply_cdp(

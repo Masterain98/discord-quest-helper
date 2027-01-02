@@ -649,6 +649,9 @@ onMounted(() => {
 })
 
 watch(selectedSimulationClientFamily, family => {
+  if (questsStore.gameQuestMode === 'phoenix' || questsStore.gameQuestMode === 'simulate') {
+    questsStore.gameQuestMode = family === 'phoenix' ? 'phoenix' : 'simulate'
+  }
   questsStore.setSimulationClientFamily(family)
 })
 

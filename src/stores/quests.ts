@@ -1537,7 +1537,7 @@ export const useQuestsStore = defineStore('quests', () => {
         return
       }
       error.value = e instanceof Error ? e.message : String(e)
-      if (gameQuestMode.value === 'simulate' && !activeQuestId.value) {
+      if (gameQuestMode.value === 'simulate' && !activeQuestId.value && appliedProfileId) {
         await invoke('clear_simulation_client_version', {
           expectedClientId: appliedProfileId,
         }).catch(() => undefined)
@@ -1991,6 +1991,11 @@ export const useQuestsStore = defineStore('quests', () => {
         questQueue.value.splice(0, 1)
         isQueueRunning.value = false
         queuePauseReason.value = 'quest_error'
+      } else if (isQueueRunning.value) {
+        isQueueRunning.value = false
+        queuePauseReason.value = 'quest_error'
+        preparingQueuedQuestId.value = null
+        cancelQueueAdvance()
       }
     }).then((unlisten) => {
       errorUnlisten = unlisten
