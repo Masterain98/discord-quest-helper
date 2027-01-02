@@ -2,6 +2,7 @@
 // Implements hybrid strategy: prioritizes extraction from local Discord client, falls back to dynamic generation
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -27,6 +28,36 @@ pub fn now_ms() -> u64 {
 /// Environment detection flags embedded in launch signatures.
 pub(crate) const CLIENT_MOD_DETECTION_BITS: u128 = 0b00000000100000000001000000010000000010000001000000001000000000000010000010000001000000000100000000000001000000000000100000000000;
 
+const PHOENIX_LAUNCH_SIGNATURE_CLEAR_BITS: [u8; 12] =
+    [8, 19, 27, 36, 43, 52, 66, 72, 79, 89, 103, 116];
+
+/// Ordered fields observed in the local Windows desktop payload. The
+/// heartbeat field is inserted only after an authenticated focused session
+/// has created one, while the other fields are present at profile selection.
+const PHOENIX_WINDOWS_FIELD_ORDER: [&str; 21] = [
+    "os",
+    "browser",
+    "release_channel",
+    "client_version",
+    "os_version",
+    "os_version_is_release",
+    "os_arch",
+    "app_arch",
+    "system_locale",
+    "has_client_mods",
+    "client_launch_id",
+    "browser_user_agent",
+    "browser_version",
+    "os_sdk_version",
+    "client_build_number",
+    "native_build_number",
+    "os_build_revision",
+    "client_event_source",
+    "launch_signature",
+    "client_heartbeat_session_id",
+    "client_app_state",
+];
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Discord client version constants — update these together when Discord ships
 // a new client release.  Every other module references these instead of
@@ -40,6 +71,9 @@ pub(crate) const DEFAULT_OS_VERSION: &str = "10.0.19045";
 pub(crate) const DEFAULT_OS_SDK_VERSION: &str = "19045";
 pub(crate) const DEFAULT_CLIENT_BUILD_NUMBER: u64 = 696846;
 pub(crate) const DEFAULT_NATIVE_BUILD_NUMBER: u64 = 101645;
+/// Phoenix 2.0.102170 reports the embedded Chromium/Electron version as its
+/// browser version in the native request capture.
+pub(crate) const PHOENIX_2_0_102170_BROWSER_VERSION: &str = "44.12.1";
 
 pub(crate) fn discord_user_agent(client_version: &str) -> String {
     format!(
@@ -58,6 +92,9 @@ pub enum SourceMode {
     RemoteJs,
     /// Use built-in default values (fallback)
     Default,
+    /// Use a version from the local simulation catalog. Phoenix uses this
+    /// mode so request preparation never needs to read a real Discord client.
+    Simulation,
 }
 
 impl SourceMode {
@@ -66,6 +103,7 @@ impl SourceMode {
             SourceMode::Cdp => "cdp",
             SourceMode::RemoteJs => "remote_js",
             SourceMode::Default => "default",
+            SourceMode::Simulation => "simulation",
         }
     }
 
@@ -74,8 +112,29 @@ impl SourceMode {
             SourceMode::Cdp => "CDP (Discord Client)",
             SourceMode::RemoteJs => "Remote JS",
             SourceMode::Default => "Default",
+            SourceMode::Simulation => "Simulation",
         }
     }
+}
+
+/// Metadata for one client profile used by the local simulation runtime.
+/// Keeping this shape independent from the request manager lets the catalog
+/// be shared by the Rust command and the frontend without touching Discord's
+/// installed files or renderer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SimulationClientMetadata {
+    pub id: String,
+    pub family: String,
+    pub label: String,
+    pub client_version: String,
+    pub client_build_number: u64,
+    pub native_build_number: u64,
+    #[serde(default)]
+    pub chrome_version: Option<String>,
+    #[serde(default)]
+    pub electron_version: Option<String>,
+    pub browser_version: String,
 }
 
 /// X-Super-Properties struct
@@ -327,6 +386,39 @@ pub fn generate_clean_launch_signature() -> String {
     signature_from_bytes(*Uuid::new_v4().as_bytes(), 0)
 }
 
+/// Generate the launch signature used by the Phoenix native client.
+///
+/// Phoenix consumes a random little-endian `u128`, renders that value in UUID
+/// display byte order, stamps the UUID version and variant, and clears the
+/// client-environment detection bits at fixed bit positions.
+pub fn generate_phoenix_launch_signature() -> String {
+    phoenix_signature_from_bytes(rand::rng().random())
+}
+
+/// Format one CSPRNG-generated little-endian `u128` as a UUID v4.
+///
+/// The native Rust client obtains 16 random bytes, interprets them as a
+/// little-endian integer, and then emits the integer in UUID display byte
+/// order. Keeping this conversion in one helper is important because applying
+/// the launch-signature mask to `client_launch_id` would produce a different
+/// identity from Phoenix.
+fn uuid_v4_from_little_endian_bytes(raw: [u8; 16]) -> String {
+    let mut display = u128::from_le_bytes(raw).to_be_bytes();
+    display[6] = (display[6] & 0x0f) | 0x40;
+    display[8] = (display[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(display).to_string()
+}
+
+fn phoenix_signature_from_bytes(raw: [u8; 16]) -> String {
+    let mut display = u128::from_le_bytes(raw).to_be_bytes();
+    display[6] = (display[6] & 0x0f) | 0x40;
+    display[8] = (display[8] & 0x3f) | 0x80;
+    for bit in PHOENIX_LAUNCH_SIGNATURE_CLEAR_BITS {
+        display[(bit >> 3) as usize] &= !(0x80 >> (bit & 7));
+    }
+    Uuid::from_bytes(display).to_string()
+}
+
 /// Stamp UUID version/variant bits and overwrite the environment flags.
 pub fn signature_from_bytes(mut bytes: [u8; 16], detected: u128) -> String {
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
@@ -338,7 +430,7 @@ pub fn signature_from_bytes(mut bytes: [u8; 16], detected: u128) -> String {
 
 /// Generates client_launch_id (called once per application launch)
 pub fn generate_client_launch_id() -> String {
-    Uuid::new_v4().to_string()
+    uuid_v4_from_little_endian_bytes(rand::rng().random())
 }
 
 /// One immutable identity is used for all headers and decision query parameters.
@@ -374,6 +466,20 @@ pub struct XSuperPropertiesManager {
     pub degradation_reason: Option<String>,
     credential: Option<String>,
     metadata_sources: Map<String, Value>,
+    simulation_family: Option<String>,
+    simulation_client_id: Option<String>,
+    simulation_restore: Option<SimulationRestore>,
+}
+
+#[derive(Clone)]
+struct SimulationRestore {
+    local_base: Value,
+    properties: Value,
+    encoded: String,
+    source_mode: SourceMode,
+    local_mode: SourceMode,
+    field_sources: Map<String, Value>,
+    metadata_sources: Map<String, Value>,
 }
 
 impl XSuperPropertiesManager {
@@ -400,6 +506,9 @@ impl XSuperPropertiesManager {
             field_sources: Map::new(),
             degradation_reason: None,
             metadata_sources: Map::new(),
+            simulation_family: None,
+            simulation_client_id: None,
+            simulation_restore: None,
         };
         manager.use_local(None);
         manager
@@ -469,6 +578,40 @@ impl XSuperPropertiesManager {
     }
 
     pub fn set_client_info(&mut self, version: String, native_build: Option<u64>) {
+        // A real client refresh exits a previous simulation override. The
+        // selected simulation profile is reapplied explicitly when the user
+        // starts another Phoenix simulation.
+        self.local_mode = SourceMode::Default;
+        self.simulation_family = None;
+        self.simulation_client_id = None;
+        self.simulation_restore = None;
+        let launch = self.local_base["client_launch_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let signature = self.local_base["launch_signature"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let defaults = local_properties(&launch, &signature);
+        if let Some(fields) = self.local_base.as_object_mut() {
+            for key in [
+                "client_version",
+                "client_build_number",
+                "native_build_number",
+                "browser_version",
+                "browser_user_agent",
+                "os_version_is_release",
+                "os_build_revision",
+            ] {
+                if let Some(value) = defaults.get(key) {
+                    fields.insert(key.to_string(), value.clone());
+                } else {
+                    fields.shift_remove(key);
+                }
+            }
+        }
+        self.metadata_sources.clear();
         self.local_base["client_version"] = version.clone().into();
         self.local_base["browser_user_agent"] =
             desktop_user_agent(&version, &self.local_base).into();
@@ -484,6 +627,138 @@ impl XSuperPropertiesManager {
         if self.source_mode != SourceMode::Cdp {
             self.use_local(None);
         }
+    }
+
+    /// Apply a catalog profile to local request metadata. Profiles selected
+    /// from the simulation catalog intentionally use `SourceMode::Simulation`,
+    /// which makes request preparation skip CDP and keeps the real Discord
+    /// client untouched for both Phoenix and legacy Electron-compatible
+    /// profiles.
+    pub fn set_simulation_client_info(&mut self, metadata: &SimulationClientMetadata) {
+        if self.simulation_family.is_none() {
+            self.simulation_restore = Some(SimulationRestore {
+                local_base: self.local_base.clone(),
+                properties: self.properties.clone(),
+                encoded: self.encoded.clone(),
+                source_mode: self.source_mode,
+                local_mode: self.local_mode,
+                field_sources: self.field_sources.clone(),
+                metadata_sources: self.metadata_sources.clone(),
+            });
+        }
+        if metadata.family == "phoenix" {
+            if self.simulation_family.as_deref() != Some("phoenix") {
+                self.local_base["launch_signature"] = generate_phoenix_launch_signature().into();
+            }
+        } else if self.simulation_family.as_deref() == Some("phoenix") {
+            self.local_base["launch_signature"] = generate_clean_launch_signature().into();
+        }
+        self.simulation_family = Some(metadata.family.clone());
+        self.simulation_client_id = Some(metadata.id.clone());
+        self.local_base["client_version"] = metadata.client_version.clone().into();
+        self.local_base["client_build_number"] = metadata.client_build_number.into();
+        self.local_base["native_build_number"] = metadata.native_build_number.into();
+        self.local_base["browser_version"] = metadata.browser_version.clone().into();
+        self.local_base["browser_user_agent"] =
+            simulation_user_agent(metadata, &self.local_base).into();
+        if metadata.family == "phoenix" {
+            // The Windows Phoenix capture contains these two desktop fields.
+            // The revision is explicitly null in the capture, while the
+            // release marker is a JSON boolean.
+            self.local_base["os_version_is_release"] = true.into();
+            self.local_base["os_build_revision"] = Value::Null;
+            self.local_base = reorder_properties(&self.local_base, &PHOENIX_WINDOWS_FIELD_ORDER);
+        } else if let Some(fields) = self.local_base.as_object_mut() {
+            fields.shift_remove("os_version_is_release");
+            fields.shift_remove("os_build_revision");
+        }
+        self.metadata_sources
+            .insert("client_version".into(), "simulation_catalog".into());
+        self.metadata_sources
+            .insert("client_build_number".into(), "simulation_catalog".into());
+        self.metadata_sources
+            .insert("native_build_number".into(), "simulation_catalog".into());
+        self.metadata_sources
+            .insert("browser_version".into(), "simulation_catalog".into());
+        self.metadata_sources
+            .insert("browser_user_agent".into(), "simulation_catalog".into());
+        self.local_mode = SourceMode::Simulation;
+        self.source_mode = self.local_mode;
+        self.use_local(None);
+    }
+
+    /// Remove a simulation profile and restore the built-in Electron fallback.
+    pub fn clear_simulation_client_info(&mut self) {
+        if let Some(restore) = self.simulation_restore.take() {
+            self.local_base = restore.local_base;
+            self.properties = restore.properties;
+            self.encoded = restore.encoded;
+            self.source_mode = restore.source_mode;
+            self.local_mode = restore.local_mode;
+            self.field_sources = restore.field_sources;
+            self.metadata_sources = restore.metadata_sources;
+            self.simulation_family = None;
+            self.simulation_client_id = None;
+            return;
+        }
+        let launch = self.local_base["client_launch_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let signature = if self.simulation_family.as_deref() == Some("phoenix") {
+            generate_clean_launch_signature()
+        } else {
+            self.local_base["launch_signature"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
+        let defaults = local_properties(&launch, &signature);
+        for key in [
+            "client_version",
+            "client_build_number",
+            "native_build_number",
+            "browser_version",
+            "browser_user_agent",
+        ] {
+            self.local_base[key] = defaults[key].clone();
+        }
+        if let Some(fields) = self.local_base.as_object_mut() {
+            fields.shift_remove("os_version_is_release");
+            fields.shift_remove("os_build_revision");
+        }
+        self.metadata_sources.clear();
+        self.simulation_family = None;
+        self.simulation_client_id = None;
+        self.local_mode = SourceMode::Default;
+        self.source_mode = SourceMode::Default;
+        self.use_local(None);
+    }
+
+    pub fn clear_simulation_client_info_if(&mut self, expected_client_id: Option<&str>) -> bool {
+        if self.source_mode != SourceMode::Simulation {
+            return false;
+        }
+        if expected_client_id.is_some()
+            && self.simulation_client_id.as_deref() != expected_client_id
+        {
+            return false;
+        }
+        self.clear_simulation_client_info();
+        true
+    }
+
+    pub fn prepare_cdp_login(&mut self) {
+        if self.source_mode == SourceMode::Simulation {
+            self.clear_simulation_client_info();
+        }
+        self.simulation_family = None;
+        self.simulation_client_id = None;
+        self.simulation_restore = None;
+        self.local_mode = SourceMode::Default;
+        self.source_mode = SourceMode::Default;
+        self.metadata_sources.clear();
+        self.use_local(None);
     }
 
     /// Accept a verified captured header. Encoding is retained if nothing changes.
@@ -583,6 +858,11 @@ impl XSuperPropertiesManager {
     }
 
     pub fn accept_cdp(&mut self, snapshot: &cdp::Snapshot) -> Result<(), &'static str> {
+        if self.source_mode == SourceMode::Simulation {
+            // Phoenix simulation owns its local identity. A diagnostic CDP
+            // refresh must not replace it with metadata from a real client.
+            return Ok(());
+        }
         if self.account_id.as_deref() != Some(snapshot.account_id.as_str()) {
             self.use_local(Some("cdp_account_mismatch".into()));
             return Err("cdp_account_mismatch");
@@ -688,6 +968,8 @@ impl XSuperPropertiesManager {
                         | "app_arch"
                         | "system_locale"
                         | "os_sdk_version"
+                        | "os_version_is_release"
+                        | "os_build_revision"
                         | "window_manager"
                         | "display_server"
                         | "distro"
@@ -754,6 +1036,14 @@ impl XSuperPropertiesManager {
     }
     pub fn request_identity(&mut self) -> RequestIdentity {
         if self.source_mode != SourceMode::Cdp {
+            if self.local_mode == SourceMode::Simulation
+                && self.simulation_family.as_deref() == Some("phoenix")
+            {
+                // Phoenix builds launch_signature in the native request
+                // context. Freeze the value only in this RequestIdentity so
+                // all headers and query parameters for one request agree.
+                self.local_base["launch_signature"] = generate_phoenix_launch_signature().into();
+            }
             self.use_local(None);
         }
         RequestIdentity {
@@ -827,6 +1117,24 @@ fn encode(value: &Value) -> String {
     BASE64.encode(serde_json::to_vec(value).expect("JSON property values serialize"))
 }
 
+fn reorder_properties<const N: usize>(value: &Value, order: &[&str; N]) -> Value {
+    let Some(source) = value.as_object() else {
+        return value.clone();
+    };
+    let mut ordered = Map::new();
+    for key in order {
+        if let Some(field) = source.get(*key) {
+            ordered.insert((*key).to_string(), field.clone());
+        }
+    }
+    for (key, field) in source {
+        if !ordered.contains_key(key) {
+            ordered.insert(key.clone(), field.clone());
+        }
+    }
+    Value::Object(ordered)
+}
+
 fn desktop_user_agent(version: &str, properties: &Value) -> String {
     let architecture = properties["os_arch"].as_str().unwrap_or("x64");
     let platform = match properties["os"].as_str().unwrap_or("") {
@@ -850,6 +1158,53 @@ fn desktop_user_agent(version: &str, properties: &Value) -> String {
         ),
     };
     format!("Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) discord/{version} Chrome/{DEFAULT_CHROME_VERSION} Electron/{DEFAULT_ELECTRON_VERSION} Safari/537.36")
+}
+
+fn simulation_user_agent(metadata: &SimulationClientMetadata, properties: &Value) -> String {
+    let architecture = properties["os_arch"].as_str().unwrap_or("x64");
+    let platform = match properties["os"].as_str().unwrap_or("") {
+        "Windows" => {
+            if architecture == "arm64" {
+                "Windows NT 10.0; Win64; arm64"
+            } else if architecture == "ia32" {
+                "Windows NT 10.0"
+            } else {
+                "Windows NT 10.0; Win64; x64"
+            }
+        }
+        "Mac OS X" => "Macintosh; Intel Mac OS X 10_15_7",
+        _ => "X11; Linux x86_64",
+    };
+
+    // Phoenix uses the same desktop UA template as Electron. Its captured
+    // browser version is 44.12.1, so use that value for both embedded browser
+    // components when a Phoenix catalog entry does not split them out.
+    let chrome = metadata.chrome_version.as_deref().unwrap_or_else(|| {
+        if metadata.family == "phoenix" {
+            if metadata.browser_version.is_empty() {
+                PHOENIX_2_0_102170_BROWSER_VERSION
+            } else {
+                metadata.browser_version.as_str()
+            }
+        } else {
+            DEFAULT_CHROME_VERSION
+        }
+    });
+    let electron = metadata.electron_version.as_deref().unwrap_or_else(|| {
+        if metadata.family == "phoenix" {
+            if metadata.browser_version.is_empty() {
+                PHOENIX_2_0_102170_BROWSER_VERSION
+            } else {
+                metadata.browser_version.as_str()
+            }
+        } else {
+            DEFAULT_ELECTRON_VERSION
+        }
+    });
+    format!(
+        "Mozilla/5.0 ({platform}) AppleWebKit/537.36 (KHTML, like Gecko) discord/{} Chrome/{chrome} Electron/{electron} Safari/537.36",
+        metadata.client_version
+    )
 }
 
 fn local_properties(launch: &str, signature: &str) -> Value {
@@ -942,6 +1297,38 @@ mod tests {
         manager
     }
 
+    fn windows_local_properties_fixture() -> Value {
+        let mut fields = Map::new();
+        for (key, value) in [
+            ("os", Value::from("Windows")),
+            ("browser", Value::from("Discord Client")),
+            ("release_channel", Value::from("stable")),
+            ("client_version", Value::from("1.0.9274")),
+            ("os_version", Value::from("10.0.19045")),
+            ("os_arch", Value::from("x64")),
+            ("app_arch", Value::from("x64")),
+            ("system_locale", Value::from("en-US")),
+            ("has_client_mods", Value::from(false)),
+            (
+                "client_launch_id",
+                Value::from("47a06808-ee58-4cf9-ae44-0bd8dca33055"),
+            ),
+            ("browser_user_agent", Value::from("fixture-user-agent")),
+            ("browser_version", Value::from("44.12.1")),
+            ("os_sdk_version", Value::from("19045")),
+            ("client_build_number", Value::from(696846u64)),
+            ("native_build_number", Value::from(101645u64)),
+            ("client_event_source", Value::Null),
+            (
+                "launch_signature",
+                Value::from("47a06808-ee58-4cf9-ae44-0bd8dca33055"),
+            ),
+        ] {
+            fields.insert(key.into(), value);
+        }
+        Value::Object(fields)
+    }
+
     fn snapshot(account: &str, renderer: &str) -> cdp::Snapshot {
         cdp::Snapshot {
             base64: fixture()["desktop"]["base64"].as_str().unwrap().into(),
@@ -973,6 +1360,48 @@ mod tests {
                 signature_from_bytes([255; 16], bits),
                 case["expected"].as_str().unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn phoenix_launch_signature_matches_runtime_vectors() {
+        let cases = [
+            (
+                [
+                    0x55, 0x30, 0xa3, 0xdc, 0xd8, 0x0b, 0x44, 0xee, 0xf9, 0xac, 0x58, 0xee, 0x08,
+                    0x68, 0xa0, 0x47,
+                ],
+                "47206808-e648-44f9-8e44-0b98dca33055",
+            ),
+            (
+                [
+                    0x8e, 0x2f, 0x02, 0x44, 0xf0, 0xc2, 0x6f, 0x9c, 0x8b, 0x53, 0x12, 0xe0, 0x7a,
+                    0xaf, 0x23, 0x55,
+                ],
+                "5523af6a-e002-438b-9c6e-c2b04402278e",
+            ),
+            (
+                [
+                    0x37, 0x66, 0x46, 0x04, 0xb2, 0x94, 0xbb, 0xf4, 0x77, 0xbe, 0x6d, 0xd3, 0x6a,
+                    0x89, 0x52, 0x74,
+                ],
+                "7452896a-d36d-4677-943a-94b204466637",
+            ),
+        ];
+
+        for (raw, expected) in cases {
+            assert_eq!(phoenix_signature_from_bytes(raw), expected);
+        }
+    }
+
+    #[test]
+    fn phoenix_launch_signature_clears_all_twelve_mask_positions() {
+        let signature = phoenix_signature_from_bytes([0xff; 16]);
+        let uuid = Uuid::parse_str(&signature).unwrap();
+        assert_eq!(uuid.get_version_num(), 4);
+        assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
+        for bit in PHOENIX_LAUNCH_SIGNATURE_CLEAR_BITS {
+            assert_eq!((uuid.as_u128() >> (127 - bit)) & 1, 0, "bit {bit}");
         }
     }
 
@@ -1259,6 +1688,252 @@ mod tests {
         assert!(identity.user_agent.contains("discord/1.0.9241"));
         assert_eq!(identity.client_build_number, Some(562538));
         assert_eq!(identity.native_build_number, Some(83924));
+    }
+
+    #[test]
+    fn phoenix_simulation_profile_is_local_and_resettable() {
+        let mut manager = XSuperPropertiesManager::new();
+        manager.local_base = windows_local_properties_fixture();
+        manager.use_local(None);
+        let profile = SimulationClientMetadata {
+            id: "phoenix-2.0.102170".into(),
+            family: "phoenix".into(),
+            label: "Phoenix 2.0.102170".into(),
+            client_version: "2.0.102170".into(),
+            client_build_number: 698224,
+            native_build_number: 102170,
+            chrome_version: None,
+            electron_version: None,
+            browser_version: PHOENIX_2_0_102170_BROWSER_VERSION.into(),
+        };
+
+        manager.set_simulation_client_info(&profile);
+        manager.set_focused(true);
+        manager.credential = Some("phoenix-credential".into());
+        manager.authenticate("phoenix-account".into());
+        assert_eq!(manager.get_mode(), SourceMode::Simulation);
+        let identity = manager.request_identity();
+        assert_eq!(identity.properties["client_version"], "2.0.102170");
+        assert_eq!(identity.properties["client_build_number"], 698224);
+        assert_eq!(identity.properties["native_build_number"], 102170);
+        assert_eq!(identity.properties["browser_version"], "44.12.1");
+        assert!(identity
+            .user_agent
+            .contains("discord/2.0.102170 Chrome/44.12.1 Electron/44.12.1"));
+        assert_eq!(
+            identity
+                .properties
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec![
+                "os",
+                "browser",
+                "release_channel",
+                "client_version",
+                "os_version",
+                "os_version_is_release",
+                "os_arch",
+                "app_arch",
+                "system_locale",
+                "has_client_mods",
+                "client_launch_id",
+                "browser_user_agent",
+                "browser_version",
+                "os_sdk_version",
+                "client_build_number",
+                "native_build_number",
+                "os_build_revision",
+                "client_event_source",
+                "launch_signature",
+                "client_heartbeat_session_id",
+                "client_app_state",
+            ]
+        );
+        let fields = identity.properties.as_object().unwrap();
+        assert!(fields["os"].is_string());
+        assert!(fields["browser"].is_string());
+        assert!(fields["has_client_mods"].is_boolean());
+        assert!(fields["client_build_number"].is_number());
+        assert!(fields["native_build_number"].is_number());
+        assert!(fields["os_version_is_release"].is_boolean());
+        assert!(fields["os_build_revision"].is_null());
+        assert!(fields["client_event_source"].is_null());
+        assert!(fields["client_launch_id"].is_string());
+        assert!(fields["launch_signature"].is_string());
+        assert!(fields["client_heartbeat_session_id"].is_string());
+        assert!(fields["client_app_state"].is_string());
+        let encoded = BASE64.decode(&identity.base64).unwrap();
+        assert_eq!(
+            encoded,
+            serde_json::to_vec(&identity.properties).unwrap(),
+            "Phoenix uses standard Base64 over compact ordered JSON"
+        );
+        assert_eq!(
+            identity.properties["launch_signature"]
+                .as_str()
+                .unwrap()
+                .len(),
+            36
+        );
+        assert_eq!(
+            Uuid::parse_str(identity.properties["launch_signature"].as_str().unwrap())
+                .unwrap()
+                .get_version_num(),
+            4
+        );
+        assert_eq!(
+            Uuid::parse_str(identity.properties["client_launch_id"].as_str().unwrap())
+                .unwrap()
+                .get_version_num(),
+            4
+        );
+
+        manager.clear_simulation_client_info();
+        assert_eq!(manager.get_mode(), SourceMode::Default);
+        assert_eq!(
+            manager.request_identity().properties["client_version"],
+            DEFAULT_CLIENT_VERSION
+        );
+    }
+
+    #[test]
+    fn phoenix_request_context_rotates_signature_without_masking_launch_id() {
+        let mut manager = XSuperPropertiesManager::new();
+        let profile = SimulationClientMetadata {
+            id: "phoenix-2.0.102170".into(),
+            family: "phoenix".into(),
+            label: "Phoenix 2.0.102170".into(),
+            client_version: "2.0.102170".into(),
+            client_build_number: 698224,
+            native_build_number: 102170,
+            chrome_version: None,
+            electron_version: None,
+            browser_version: PHOENIX_2_0_102170_BROWSER_VERSION.into(),
+        };
+        manager.set_simulation_client_info(&profile);
+
+        let first = manager.request_identity();
+        let second = manager.request_identity();
+        assert_ne!(
+            first.properties["launch_signature"],
+            second.properties["launch_signature"]
+        );
+        assert_eq!(
+            first.properties["client_launch_id"],
+            second.properties["client_launch_id"]
+        );
+
+        for identity in [first, second] {
+            let signature =
+                Uuid::parse_str(identity.properties["launch_signature"].as_str().unwrap())
+                    .unwrap()
+                    .as_u128();
+            assert_eq!(signature & CLIENT_MOD_DETECTION_BITS, 0);
+        }
+    }
+
+    #[test]
+    fn cdp_snapshot_can_replace_a_stale_simulation_candidate() {
+        let mut manager = XSuperPropertiesManager::new();
+        let profile = SimulationClientMetadata {
+            id: "phoenix-2.0.102170".into(),
+            family: "phoenix".into(),
+            label: "Phoenix 2.0.102170".into(),
+            client_version: "2.0.102170".into(),
+            client_build_number: 698224,
+            native_build_number: 102170,
+            chrome_version: None,
+            electron_version: None,
+            browser_version: PHOENIX_2_0_102170_BROWSER_VERSION.into(),
+        };
+        manager.set_simulation_client_info(&profile);
+        manager.account_id = Some("account-a".into());
+        let captured = snapshot("account-a", "renderer-cdp");
+        manager.set_from_cdp(&captured.base64, &captured.decoded);
+
+        manager.accept_cdp(&captured).unwrap();
+
+        assert_eq!(manager.get_mode(), SourceMode::Cdp);
+        assert_eq!(
+            manager.get_super_properties().client_version.as_deref(),
+            captured.decoded["client_version"].as_str()
+        );
+    }
+
+    #[test]
+    fn clearing_simulation_restores_captured_cdp_metadata() {
+        let mut manager = XSuperPropertiesManager::new();
+        let captured = snapshot("account-a", "renderer-cdp");
+        manager.account_id = Some("account-a".into());
+        manager.set_from_cdp(&captured.base64, &captured.decoded);
+        let captured_properties = manager.properties.clone();
+        let profile = SimulationClientMetadata {
+            id: "phoenix-2.0.102170".into(),
+            family: "phoenix".into(),
+            label: "Phoenix 2.0.102170".into(),
+            client_version: "2.0.102170".into(),
+            client_build_number: 698224,
+            native_build_number: 102170,
+            chrome_version: None,
+            electron_version: None,
+            browser_version: PHOENIX_2_0_102170_BROWSER_VERSION.into(),
+        };
+
+        manager.set_simulation_client_info(&profile);
+        manager.clear_simulation_client_info();
+
+        assert_eq!(manager.get_mode(), SourceMode::Cdp);
+        assert_eq!(manager.properties, captured_properties);
+    }
+
+    #[test]
+    fn real_client_refresh_removes_simulation_browser_metadata() {
+        let mut manager = XSuperPropertiesManager::new();
+        let profile = SimulationClientMetadata {
+            id: "phoenix-2.0.102170".into(),
+            family: "phoenix".into(),
+            label: "Phoenix 2.0.102170".into(),
+            client_version: "2.0.102170".into(),
+            client_build_number: 698224,
+            native_build_number: 102170,
+            chrome_version: None,
+            electron_version: None,
+            browser_version: PHOENIX_2_0_102170_BROWSER_VERSION.into(),
+        };
+
+        manager.set_simulation_client_info(&profile);
+        manager.set_client_info("1.0.9274".into(), Some(101645));
+
+        assert_eq!(manager.get_mode(), SourceMode::Default);
+        assert_eq!(
+            manager.properties["browser_version"],
+            DEFAULT_ELECTRON_VERSION
+        );
+        assert!(!manager
+            .get_user_agent_string()
+            .contains("discord/2.0.102170"));
+    }
+
+    #[test]
+    fn uuid_v4_little_endian_vector_keeps_launch_id_unmasked() {
+        let raw = [
+            0x55, 0x30, 0xa3, 0xdc, 0xd8, 0x0b, 0x44, 0xee, 0xf9, 0xac, 0x58, 0xee, 0x08, 0x68,
+            0xa0, 0x47,
+        ];
+        assert_eq!(
+            uuid_v4_from_little_endian_bytes(raw),
+            "47a06808-ee58-4cf9-ae44-0bd8dca33055"
+        );
+        assert_ne!(
+            Uuid::parse_str(&uuid_v4_from_little_endian_bytes(raw))
+                .unwrap()
+                .as_u128()
+                & CLIENT_MOD_DETECTION_BITS,
+            0
+        );
     }
 
     #[test]

@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "경량 가상 게임 프로세스 실행",
     "tooltip_simulate_2": "동영상 퀘스트 배속 완료 지원",
     "tooltip_simulate_3": "Discord 디버그 포트 불필요",
+    "tooltip_phoenix_title": "Phoenix 시뮬레이션",
+    "tooltip_phoenix_1": "선택한 Phoenix 클라이언트 메타데이터로 로컬 API 하트비트를 사용합니다",
+    "tooltip_phoenix_2": "실제 Discord 클라이언트에 연결하거나 수정하지 않습니다",
+    "tooltip_phoenix_3": "게임 퀘스트를 시작하기 전에 Phoenix 버전을 선택하세요",
     "tooltip_heartbeat_title": "하트비트 모드",
     "tooltip_heartbeat_1": "API 하트비트 직접 전송 (불안정)",
     "tooltip_heartbeat_2": "동영상 퀘스트 배속 완료 지원",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "완료 후 게임 연결 유지",
     "keep_alive_desc": "시뮬레이션된 게임 퀘스트가 완료된 후 게임을 잠시 연결 상태로 유지했다가 종료합니다. 대기열은 이 대기 이후에 진행됩니다.",
     "keep_alive_duration": "유지 시간",
-    "keep_alive_simulate_only": "프로세스 시뮬레이션 퀘스트에만 적용됩니다. CDP 퀘스트는 완료되는 즉시 프레즌스가 해제됩니다."
+    "keep_alive_simulate_only": "프로세스 시뮬레이션 퀘스트에만 적용됩니다. CDP 퀘스트는 완료되는 즉시 프레즌스가 해제됩니다.",
+    "simulation_discord_version": "시뮬레이션에 사용할 Discord 클라이언트 버전",
+    "simulation_discord_version_desc": "로컬 게임 시뮬레이션에 사용할 클라이언트 메타데이터를 선택합니다. Phoenix 프로필은 로컬에 유지되며 Discord에 연결하거나 수정하지 않습니다.",
+    "simulation_discord_family_phoenix": "Phoenix 네이티브 클라이언트",
+    "simulation_discord_family_electron": "Electron 클라이언트",
+    "simulation_discord_source_local": "로컬 Discord 설치에서 감지됨",
+    "simulation_discord_source_static": "정적 시뮬레이션 아카이브",
+    "simulation_discord_family": "Discord 클라이언트 제품군",
+    "simulation_discord_probe_error": "로컬 버전을 감지하지 못했습니다. 정적 시뮬레이션 아카이브를 사용합니다."
   },
   "version": {
     "restart_install_desc": "업데이트를 설치하기 위해 다시 시작하면 진행 중인 퀘스트, 게임 시뮬레이션, 유휴 세션이 중지됩니다.",

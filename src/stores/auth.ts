@@ -44,17 +44,22 @@ export const useAuthStore = defineStore('auth', () => {
   async function tryAutoDetect(
     onProgress?: AuthProgressHandler,
     commitMultipleAccounts?: (accounts: ExtractedAccount[]) => void | Promise<void>,
+    simulationClientVersionId?: string,
   ) {
     loading.value = true
     error.value = null
     detectedAccounts.value = []
 
     try {
-      const accounts = await autoDetectToken(onProgress)
+      const questsStore = useQuestsStore()
+      const profileId = questsStore.gameQuestMode === 'simulate' || questsStore.gameQuestMode === 'phoenix'
+        ? simulationClientVersionId
+        : undefined
+      const accounts = await autoDetectToken(onProgress, profileId)
 
       if (accounts.length === 1) {
         // Only one account found, login automatically
-        return await loginWithToken(accounts[0].token, onProgress)
+        return await loginWithToken(accounts[0].token, onProgress, profileId)
       } else {
         // Multiple accounts, let UI handle selection
         if (commitMultipleAccounts) {
@@ -73,12 +78,19 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function loginWithToken(tokenValue: string, onProgress?: AuthProgressHandler) {
+  async function loginWithToken(
+    tokenValue: string,
+    onProgress?: AuthProgressHandler,
+    simulationClientVersionId?: string,
+  ) {
     loading.value = true
     error.value = null
     resetProgramRewardState()
     try {
       const questsStore = useQuestsStore()
+      const profileId = questsStore.gameQuestMode === 'simulate' || questsStore.gameQuestMode === 'phoenix'
+        ? simulationClientVersionId
+        : undefined
       await useGameIdleStore().stopForAccountChange()
       if (user.value) {
         await stopAllGameSimulations()
@@ -92,7 +104,8 @@ export const useAuthStore = defineStore('auth', () => {
         // after the backend command. Keep the visible operation running until
         // that existing step has settled.
         if (progress.phase !== 'complete') onProgress?.(progress)
-      })
+      }, profileId)
+      questsStore.recordAppliedSimulationClientProfile(profileId)
       token.value = tokenValue
 
       // After successful login, wait for SuperProperties fetch to complete
@@ -135,6 +148,7 @@ export const useAuthStore = defineStore('auth', () => {
         await questsStore.stop().catch(() => undefined)
       }
       user.value = await autoLoginViaCdp(questsStore.cdpPort, onProgress)
+      questsStore.recordAppliedSimulationClientProfile(undefined)
       // Intentionally leave `token` null: CDP auto-login never surfaces the raw
       // token. Authenticated backend commands use the client in AppState.
       token.value = null

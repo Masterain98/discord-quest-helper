@@ -1204,7 +1204,9 @@ fn matching_saved_installation(
     })
 }
 
-fn installation_executable_path(install: &cdp_launch::ClientInstallation) -> Option<&Path> {
+pub(crate) fn installation_executable_path(
+    install: &cdp_launch::ClientInstallation,
+) -> Option<&Path> {
     match &install.launch_target {
         cdp_launch::LaunchTarget::Executable { path, .. } => Some(path),
         cdp_launch::LaunchTarget::MacBundle {

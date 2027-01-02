@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "วางไข่กระบวนการเกมปลอมที่ไม่ซับซ้อน",
     "tooltip_simulate_2": "ภารกิจวิดีโอรองรับตัวคูณความเร็ว",
     "tooltip_simulate_3": "ไม่จำเป็นต้องมีพอร์ตดีบัก Discord",
+    "tooltip_phoenix_title": "การจำลอง Phoenix",
+    "tooltip_phoenix_1": "ใช้ข้อมูลเมตาของไคลเอนต์ Phoenix ที่เลือกพร้อม heartbeat API ในเครื่อง",
+    "tooltip_phoenix_2": "ไม่เชื่อมต่อหรือแก้ไขไคลเอนต์ Discord จริง",
+    "tooltip_phoenix_3": "เลือกเวอร์ชัน Phoenix ก่อนเริ่มภารกิจเกม",
     "tooltip_heartbeat_title": "โหมดการเต้นของหัวใจ",
     "tooltip_heartbeat_1": "ส่งการเต้นของหัวใจ API โดยตรง (ไม่เสถียร)",
     "tooltip_heartbeat_2": "ภารกิจวิดีโอรองรับตัวคูณความเร็ว",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "เปิดเกมค้างไว้หลัง Quest เสร็จ",
     "keep_alive_desc": "หลังจาก Quest เกมจำลองเสร็จสิ้น เกมจะยังคงเชื่อมต่อไว้อีกระยะหนึ่งก่อนปิด คิวจะเดินต่อหลังจากรอช่วงนี้เท่านั้น",
     "keep_alive_duration": "ระยะเวลาที่เชื่อมต่อ",
-    "keep_alive_simulate_only": "ใช้ได้กับ Quest ที่จำลองด้วยโปรเซสเท่านั้น Quest CDP จะยกเลิกสถานะทันทีที่เสร็จ"
+    "keep_alive_simulate_only": "ใช้ได้กับ Quest ที่จำลองด้วยโปรเซสเท่านั้น Quest CDP จะยกเลิกสถานะทันทีที่เสร็จ",
+    "simulation_discord_version": "เวอร์ชันไคลเอนต์ Discord สำหรับการจำลอง",
+    "simulation_discord_version_desc": "เลือกข้อมูลเมตาของไคลเอนต์ที่ใช้จำลองเกมในเครื่อง โปรไฟล์ Phoenix จะอยู่ในเครื่องและจะไม่เชื่อมต่อหรือแก้ไข Discord",
+    "simulation_discord_family_phoenix": "ไคลเอนต์ Phoenix แบบเนทีฟ",
+    "simulation_discord_family_electron": "ไคลเอนต์ Electron",
+    "simulation_discord_source_local": "ตรวจพบจากการติดตั้ง Discord ในเครื่อง",
+    "simulation_discord_source_static": "ไฟล์เก็บถาวรการจำลองแบบสแตติก",
+    "simulation_discord_family": "ตระกูลไคลเอนต์ Discord",
+    "simulation_discord_probe_error": "ตรวจหาเวอร์ชันในเครื่องไม่สำเร็จ กำลังใช้ไฟล์เก็บถาวรการจำลองแบบสแตติก"
   },
   "version": {
     "restart_install_desc": "การเริ่มใหม่เพื่อติดตั้งการอัปเดตจะหยุดภารกิจ การจำลองเกม และเซสชันที่ปล่อยค้างไว้",

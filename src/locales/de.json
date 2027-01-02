@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "Erzeugt einen leichten gefälschten Spielprozess",
     "tooltip_simulate_2": "Videoquests unterstützen den Geschwindigkeitsmultiplikator",
     "tooltip_simulate_3": "Kein Discord Debug-Port erforderlich",
+    "tooltip_phoenix_title": "Phoenix-Simulation",
+    "tooltip_phoenix_1": "Verwendet die Metadaten des ausgewählten Phoenix-Clients mit lokalen API-Herzschlägen",
+    "tooltip_phoenix_2": "Verbindet sich nicht mit einem echten Discord-Client und verändert ihn nicht",
+    "tooltip_phoenix_3": "Wähle vor dem Start einer Spielaufgabe eine Phoenix-Version",
     "tooltip_heartbeat_title": "Heartbeat-Modus",
     "tooltip_heartbeat_1": "Sendet direkte API Heartbeats (instabil)",
     "tooltip_heartbeat_2": "Videoquests unterstützen den Geschwindigkeitsmultiplikator",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "Spiel nach Abschluss verbunden lassen",
     "keep_alive_desc": "Nach Abschluss einer simulierten Spielquest bleibt das Spiel noch eine Weile verbunden, bevor es geschlossen wird. Die Warteschlange läuft erst nach dieser Wartezeit weiter.",
     "keep_alive_duration": "Verbundene Zeit",
-    "keep_alive_simulate_only": "Gilt nur für prozesssimulierte Quests; CDP-Quests beenden die Präsenz sofort bei Abschluss."
+    "keep_alive_simulate_only": "Gilt nur für prozesssimulierte Quests; CDP-Quests beenden die Präsenz sofort bei Abschluss.",
+    "simulation_discord_version": "Discord-Clientversion für die Simulation",
+    "simulation_discord_version_desc": "Wähle die Clientmetadaten für die lokale Spielsimulation. Phoenix-Profile bleiben lokal und verbinden sich nicht mit Discord bzw. verändern es nicht.",
+    "simulation_discord_family_phoenix": "Nativer Phoenix-Client",
+    "simulation_discord_family_electron": "Electron-Client",
+    "simulation_discord_source_local": "Von einer lokalen Discord-Installation erkannt",
+    "simulation_discord_source_static": "Statisches Simulationsarchiv",
+    "simulation_discord_family": "Discord-Clientfamilie",
+    "simulation_discord_probe_error": "Die lokale Versionserkennung ist fehlgeschlagen. Das statische Simulationsarchiv wird verwendet."
   },
   "version": {
     "restart_install_desc": "Beim Neustart zur Installation werden laufende Quests, Spielsimulationen und Leerlaufsitzungen beendet.",

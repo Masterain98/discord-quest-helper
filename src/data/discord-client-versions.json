@@ -1,0 +1,31 @@
+[
+  {
+    "id": "electron-1.0.9274",
+    "family": "electron",
+    "label": "Discord Electron 1.0.9274 (built-in)",
+    "clientVersion": "1.0.9274",
+    "clientBuildNumber": 696846,
+    "nativeBuildNumber": 101645,
+    "chromeVersion": "152.0.7977.169",
+    "electronVersion": "44.12.1",
+    "browserVersion": "44.12.1"
+  },
+  {
+    "id": "phoenix-2.0.101652",
+    "family": "phoenix",
+    "label": "Phoenix 2.0.101652 (built-in)",
+    "clientVersion": "2.0.101652",
+    "clientBuildNumber": 693288,
+    "nativeBuildNumber": 101652,
+    "browserVersion": "2.0.101652"
+  },
+  {
+    "id": "phoenix-2.0.102170",
+    "family": "phoenix",
+    "label": "Phoenix 2.0.102170 (built-in)",
+    "clientVersion": "2.0.102170",
+    "clientBuildNumber": 698224,
+    "nativeBuildNumber": 102170,
+    "browserVersion": "44.12.1"
+  }
+]

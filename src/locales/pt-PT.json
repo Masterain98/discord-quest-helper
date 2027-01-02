@@ -370,6 +370,10 @@
     "tooltip_simulate_1": "Gera um processo de jogo falso e leve",
     "tooltip_simulate_2": "Missões de vídeo suportam multiplicador de velocidade",
     "tooltip_simulate_3": "Nenhuma porta de depuração Discord necessária",
+    "tooltip_phoenix_title": "Simulação Phoenix",
+    "tooltip_phoenix_1": "Utiliza os metadados do cliente Phoenix selecionado com pulsações de API locais",
+    "tooltip_phoenix_2": "Não se liga nem modifica um cliente Discord real",
+    "tooltip_phoenix_3": "Escolha uma versão do Phoenix antes de iniciar uma tarefa de jogo",
     "tooltip_heartbeat_title": "Modo de pulsação",
     "tooltip_heartbeat_1": "Envia pulsações diretas API (instável)",
     "tooltip_heartbeat_2": "Missões de vídeo suportam multiplicador de velocidade",
@@ -401,7 +405,15 @@
     "keep_alive_enabled": "Manter o jogo ligado após a conclusão",
     "keep_alive_desc": "Após concluir uma Quest de jogo simulado, mantém o jogo ligado durante algum tempo antes de o fechar. A fila avança apenas depois desta espera.",
     "keep_alive_duration": "Tempo ligado",
-    "keep_alive_simulate_only": "Aplica-se apenas a Quests com jogo simulado; as Quests CDP terminam a presença assim que concluem."
+    "keep_alive_simulate_only": "Aplica-se apenas a Quests com jogo simulado; as Quests CDP terminam a presença assim que concluem.",
+    "simulation_discord_version": "Versão do cliente Discord para simulação",
+    "simulation_discord_version_desc": "Escolha os metadados do cliente usados pela simulação local do jogo. Os perfis Phoenix permanecem locais e não se ligam nem modificam o Discord.",
+    "simulation_discord_family_phoenix": "Cliente nativo Phoenix",
+    "simulation_discord_family_electron": "Cliente Electron",
+    "simulation_discord_source_local": "Detetado numa instalação local do Discord",
+    "simulation_discord_source_static": "Ficheiro estático de simulação",
+    "simulation_discord_family": "Família do cliente Discord",
+    "simulation_discord_probe_error": "Não foi possível detetar a versão local. A utilizar o ficheiro estático de simulação."
   },
   "version": {
     "restart_install_desc": "Reiniciar para instalar a atualização interrompe missões, simulações de jogos e sessões de inatividade em curso.",

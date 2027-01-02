@@ -1358,6 +1358,7 @@ fn convert_api_quest_to_quest(quest_json: &serde_json::Value) -> Option<Quest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::super_properties::SimulationClientMetadata;
     use std::sync::Mutex;
 
     /// Accepts connections until aborted and records each request head. The
@@ -1721,6 +1722,59 @@ mod tests {
         assert!(headers.get("x-discord-timezone").is_some());
         assert!(headers.get("x-discord-locale").is_some());
         assert!(headers.get("accept-language").is_some());
+    }
+
+    #[tokio::test]
+    async fn phoenix_profile_is_injected_into_x_super_properties() {
+        use base64::Engine as _;
+
+        let client = DiscordApiClient::new("phoenix-test-token".to_string()).unwrap();
+        client
+            .candidate_identity()
+            .lock()
+            .unwrap()
+            .set_simulation_client_info(&SimulationClientMetadata {
+                id: "phoenix-2.0.102170".into(),
+                family: "phoenix".into(),
+                label: "Phoenix 2.0.102170".into(),
+                client_version: "2.0.102170".into(),
+                client_build_number: 698224,
+                native_build_number: 102170,
+                chrome_version: None,
+                electron_version: None,
+                browser_version: "44.12.1".into(),
+            });
+
+        let request = client
+            .request(Method::GET, "https://discord.com/api/v9/quests/@me")
+            .await
+            .unwrap()
+            .build()
+            .unwrap();
+        let xsp = request.headers()["x-super-properties"].to_str().unwrap();
+        let properties: serde_json::Value = serde_json::from_slice(
+            &base64::engine::general_purpose::STANDARD
+                .decode(xsp)
+                .unwrap(),
+        )
+        .unwrap();
+        let launch_signature =
+            uuid::Uuid::parse_str(properties["launch_signature"].as_str().unwrap()).unwrap();
+        let client_launch_id =
+            uuid::Uuid::parse_str(properties["client_launch_id"].as_str().unwrap()).unwrap();
+
+        assert_eq!(properties["client_version"], "2.0.102170");
+        assert_eq!(properties["browser_version"], "44.12.1");
+        assert!(properties["browser_user_agent"]
+            .as_str()
+            .unwrap()
+            .contains("discord/2.0.102170 Chrome/44.12.1 Electron/44.12.1"));
+        assert_eq!(launch_signature.get_version_num(), 4);
+        assert_eq!(client_launch_id.get_version_num(), 4);
+        assert_eq!(
+            request.headers()[USER_AGENT].to_str().unwrap(),
+            properties["browser_user_agent"].as_str().unwrap()
+        );
     }
 
     #[tokio::test]
